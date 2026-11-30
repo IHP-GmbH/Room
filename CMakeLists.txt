@@ -133,7 +133,7 @@ target_include_directories(room PRIVATE
     "${ZSTD_DIR}/common"
     "${ZSTD_DIR}/compress"
     "${ZSTD_DIR}/decompress")
-target_compile_definitions(room PRIVATE HUF_DISABLE_FAST_DECODE)
+target_compile_definitions(room PRIVATE HUF_DISABLE_FAST_DECODE ZSTD_DISABLE_ASM)
 
 add_library(room_utils STATIC
     utils/gds_importer.cpp
