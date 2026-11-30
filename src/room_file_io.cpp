@@ -4,6 +4,7 @@
 #include <capnp/serialize.h>
 #include <kj/io.h>
 #include <zlib.h>
+#include <zstd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -145,6 +146,108 @@ private:
     bool m_finished = false;
 };
 
+class ZstdOutputStream : public kj::OutputStream {
+public:
+    explicit ZstdOutputStream(int level)
+    {
+        m_cctx = ZSTD_createCCtx();
+        if (m_cctx == nullptr) {
+            throw std::runtime_error("ZSTD_createCCtx failed");
+        }
+        int zlevel = level;
+        if (zlevel < 1) {
+            zlevel = 1;
+        }
+        if (zlevel > ZSTD_maxCLevel()) {
+            zlevel = ZSTD_maxCLevel();
+        }
+        const size_t rc = ZSTD_CCtx_setParameter(m_cctx, ZSTD_c_compressionLevel, zlevel);
+        if (ZSTD_isError(rc)) {
+            ZSTD_freeCCtx(m_cctx);
+            m_cctx = nullptr;
+            throw std::runtime_error(ZSTD_getErrorName(rc));
+        }
+        m_out.resize(kRoomZHeaderSize);
+        m_used = kRoomZHeaderSize;
+    }
+
+    ~ZstdOutputStream() override
+    {
+        if (m_cctx != nullptr) {
+            ZSTD_freeCCtx(m_cctx);
+        }
+    }
+
+    void write(const void *buffer, size_t size) override
+    {
+        ZSTD_inBuffer in{buffer, size, 0};
+        m_uncompressed += size;
+        while (in.pos < in.size) {
+            pump(in, ZSTD_e_continue);
+        }
+    }
+
+    void finish()
+    {
+        if (m_finished) {
+            return;
+        }
+        ZSTD_inBuffer in{nullptr, 0, 0};
+        size_t rc = 1;
+        while (rc != 0) {
+            rc = pump(in, ZSTD_e_end);
+        }
+        ZSTD_freeCCtx(m_cctx);
+        m_cctx = nullptr;
+        m_finished = true;
+        m_out.resize(m_used);
+        std::memcpy(m_out.data(), kRoomZstdMagic, sizeof(kRoomZstdMagic));
+        writeLe64(m_out.data() + sizeof(kRoomZstdMagic), m_uncompressed);
+    }
+
+    std::vector<std::uint8_t> take()
+    {
+        return std::move(m_out);
+    }
+
+private:
+    size_t pump(ZSTD_inBuffer &in, ZSTD_EndDirective mode)
+    {
+        if (m_out.size() - m_used < kDeflateChunk) {
+            m_out.resize(m_used + kDeflateChunk);
+        }
+        ZSTD_outBuffer out{m_out.data() + m_used, m_out.size() - m_used, 0};
+        const size_t rc = ZSTD_compressStream2(m_cctx, &out, &in, mode);
+        if (ZSTD_isError(rc)) {
+            throw std::runtime_error(ZSTD_getErrorName(rc));
+        }
+        m_used += out.pos;
+        return rc;
+    }
+
+    ZSTD_CCtx *m_cctx = nullptr;
+    std::vector<std::uint8_t> m_out;
+    std::size_t m_used = 0;
+    std::uint64_t m_uncompressed = 0;
+    bool m_finished = false;
+};
+
+std::vector<std::uint8_t> inflateRoomZstd(const std::uint8_t *bytes, std::size_t size)
+{
+    const std::uint64_t uncompressed = readLe64(bytes + sizeof(kRoomZstdMagic));
+    if (uncompressed == 0 || uncompressed > (16ull << 30)) {
+        throw std::runtime_error("Invalid ROOMZ uncompressed size");
+    }
+    const std::uint8_t *payload = bytes + kRoomZHeaderSize;
+    const std::size_t payloadSize = size - kRoomZHeaderSize;
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(uncompressed));
+    const size_t got = ZSTD_decompress(out.data(), out.size(), payload, payloadSize);
+    if (ZSTD_isError(got) || got != uncompressed) {
+        throw std::runtime_error("zstd decompress failed for ROOM payload");
+    }
+    return out;
+}
+
 std::vector<std::uint8_t> inflateRoomZ(const std::uint8_t *bytes, std::size_t size)
 {
     const std::uint64_t uncompressed = readLe64(bytes + sizeof(kRoomZMagic));
@@ -173,6 +276,14 @@ bool isRoomZPayload(const void *data, std::size_t size)
     return std::memcmp(data, kRoomZMagic, sizeof(kRoomZMagic)) == 0;
 }
 
+bool isRoomZstdPayload(const void *data, std::size_t size)
+{
+    if (data == nullptr || size < kRoomZHeaderSize) {
+        return false;
+    }
+    return std::memcmp(data, kRoomZstdMagic, sizeof(kRoomZstdMagic)) == 0;
+}
+
 std::vector<std::uint8_t> compressRoomPayload(const void *data, std::size_t size, int level)
 {
     if (data == nullptr || size == 0) {
@@ -192,12 +303,23 @@ std::vector<std::uint8_t> compressRoomMessage(capnp::MessageBuilder &message, in
     return stream.take();
 }
 
+std::vector<std::uint8_t> compressRoomMessageZstd(capnp::MessageBuilder &message, int level)
+{
+    ZstdOutputStream stream(level);
+    capnp::writeMessage(stream, message);
+    stream.finish();
+    return stream.take();
+}
+
 std::vector<std::uint8_t> decodeRoomFileBytes(const void *data, std::size_t size)
 {
     if (data == nullptr || size == 0) {
         throw std::runtime_error("Empty ROOM file");
     }
     const auto *bytes = static_cast<const std::uint8_t *>(data);
+    if (isRoomZstdPayload(bytes, size)) {
+        return inflateRoomZstd(bytes, size);
+    }
     if (!isRoomZPayload(bytes, size)) {
         return std::vector<std::uint8_t>(bytes, bytes + size);
     }
@@ -219,14 +341,16 @@ std::vector<std::uint8_t> readRoomFileBytes(const std::string &path)
     std::vector<std::uint8_t> raw = readFileBytes(path);
     const double disk_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - diskStarted).count();
-    if (!isRoomZPayload(raw.data(), raw.size())) {
+    const bool zstd = isRoomZstdPayload(raw.data(), raw.size());
+    if (!zstd && !isRoomZPayload(raw.data(), raw.size())) {
         g_lastReadTiming.disk_s = disk_s;
         g_lastReadTiming.inflate_s = 0;
         // Uncompressed Cap'n Proto: keep the single buffer (no second copy).
         return raw;
     }
     const auto inflateStarted = std::chrono::steady_clock::now();
-    std::vector<std::uint8_t> inflated = inflateRoomZ(raw.data(), raw.size());
+    std::vector<std::uint8_t> inflated = zstd ? inflateRoomZstd(raw.data(), raw.size())
+                                             : inflateRoomZ(raw.data(), raw.size());
     const double inflate_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - inflateStarted).count();
     raw.clear();

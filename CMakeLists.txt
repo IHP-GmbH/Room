@@ -121,6 +121,20 @@ find_package(ZLIB REQUIRED)
 target_link_libraries(room PUBLIC ZLIB::ZLIB)
 target_include_directories(room PUBLIC ${ZLIB_INCLUDE_DIRS})
 
+enable_language(C)
+set(ZSTD_DIR "${ROOM_ROOT}/third_party/zstd-1.5.7/lib")
+file(GLOB ZSTD_SOURCES
+    "${ZSTD_DIR}/common/*.c"
+    "${ZSTD_DIR}/compress/*.c"
+    "${ZSTD_DIR}/decompress/*.c")
+target_sources(room PRIVATE ${ZSTD_SOURCES})
+target_include_directories(room PRIVATE
+    "${ZSTD_DIR}"
+    "${ZSTD_DIR}/common"
+    "${ZSTD_DIR}/compress"
+    "${ZSTD_DIR}/decompress")
+target_compile_definitions(room PRIVATE HUF_DISABLE_FAST_DECODE)
+
 add_library(room_utils STATIC
     utils/gds_importer.cpp
     utils/gds_exporter.cpp
