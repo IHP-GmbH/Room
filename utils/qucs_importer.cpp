@@ -718,10 +718,12 @@ Database QucsImporter::importText(const std::string &text, const std::string &ce
         const std::size_t open = header.find('<');
         const std::size_t close = header.find('>');
         if (open != std::string::npos && close != std::string::npos && close > open) {
+            // "<Qucs Schematic 24.3.0>" → toolVersion "24.3.0" (last token), not
+            // "Schematic 24.3.0" (which breaks Xschem's unquoted version= field).
             const std::string body = header.substr(open + 1, close - open - 1);
-            const std::size_t space = body.find(' ');
-            if (space != std::string::npos) {
-                content.sourceInfo().setToolVersion(body.substr(space + 1));
+            const std::size_t lastSpace = body.rfind(' ');
+            if (lastSpace != std::string::npos && lastSpace + 1 < body.size()) {
+                content.sourceInfo().setToolVersion(body.substr(lastSpace + 1));
             }
             addProperty(content.properties(), "schematic.header", header);
         }

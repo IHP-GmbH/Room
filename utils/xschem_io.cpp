@@ -1353,10 +1353,28 @@ void parseMetadataRecord(char kind, const std::string &raw, Cell &cell, CellCont
 
 void writeVersionRecord(std::ostream &out, const SourceInfo &info)
 {
+    // Only emit stored versions when they look like Xschem's (e.g. 3.4.4).
+    // Qucs→ROOM stores toolVersion from "<Qucs Schematic 24.3.0>" which used to
+    // become `v {xschem version=Schematic 24.3.0 ...}` — space breaks the token and
+    // Xschem opens an empty canvas with no error.
+    auto isXschemVersionToken = [](const std::string &value) {
+        if (value.empty() || value.find(' ') != std::string::npos) {
+            return false;
+        }
+        return value.find_first_of("0123456789") == 0;
+    };
+    const bool fromXschem = info.format().empty() || info.format() == "xschem";
+    const std::string version =
+        (fromXschem && isXschemVersionToken(info.toolVersion())) ? info.toolVersion()
+                                                                 : std::string("3.4.4");
+    const std::string fileVersion =
+        (fromXschem && isXschemVersionToken(info.fileVersion())) ? info.fileVersion()
+                                                                 : std::string("1.2");
+
     out << "v {xschem";
-    out << " version=" << (info.toolVersion().empty() ? "3.4.4" : info.toolVersion());
-    out << " file_version=" << (info.fileVersion().empty() ? "1.2" : info.fileVersion());
-    if (!info.comments().empty()) {
+    out << " version=" << version;
+    out << " file_version=" << fileVersion;
+    if (!info.comments().empty() && fromXschem) {
         out << '\n' << info.comments();
     }
     out << "}\n";
