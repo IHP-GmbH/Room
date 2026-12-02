@@ -18,6 +18,8 @@ namespace room::xschem {
 constexpr const char *kPropSourcePath = "editor.sourcePath";
 
 constexpr const char *kPropSourceExt = "editor.sourceExt";
+/*! Wire shapes: position of the N record in the source file, so exports keep wire order. */
+constexpr const char *kPropWireIndex = "editor.xschem.wireIndex";
 
 constexpr const char *kSectionPrefix = "section.";
 

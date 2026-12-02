@@ -197,6 +197,17 @@ if(ROOM_BUILD_TESTS)
     )
     set_tests_properties(xschem_symbol_pins PROPERTIES LABELS "room;xschem" TIMEOUT 30)
 
+    add_executable(xschem_wire_junctions tests/xschem_wire_junctions.cpp)
+    target_link_libraries(xschem_wire_junctions PRIVATE room_utils)
+    add_test(NAME xschem_wire_junctions
+             COMMAND xschem_wire_junctions "${_xschem_library}" "${_ctest_out}/xschem_wire_junctions")
+    set_tests_properties(xschem_wire_junctions PROPERTIES LABELS "room;xschem" TIMEOUT 30)
+
+    add_executable(xschem_roundtripped_sheet tests/xschem_roundtripped_sheet.cpp)
+    target_link_libraries(xschem_roundtripped_sheet PRIVATE room_utils)
+    add_test(NAME xschem_roundtripped_sheet COMMAND xschem_roundtripped_sheet "${_xschem_library}" "${_ctest_out}/xschem_roundtripped_sheet")
+    set_tests_properties(xschem_roundtripped_sheet PROPERTIES LABELS "room;xschem" TIMEOUT 30)
+
     if(ROOM_BUILD_EXAMPLES)
         if(WIN32)
             set(_xschem_library_path "${_xschem_library}/devices\\;${_xschem_library}")

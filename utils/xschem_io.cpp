@@ -28,6 +28,8 @@
 #include <iomanip>
 #include <limits>
 #include <optional>
+#include <set>
+#include <map>
 #include <sstream>
 #include <unordered_map>
 
@@ -958,20 +960,68 @@ std::uint32_t shapeLayerId(const Shape &shape)
 }
 
 // Xschem's touch rule: a point on the segment, ends included.
-bool pointOnSegment(const PointKey &p, const WireRec &wire)
+bool touches(const WireRec &wire, const PointKey &p)
 {
-    if (p.x < std::min(wire.x1, wire.x2) || p.x > std::max(wire.x1, wire.x2) || p.y < std::min(wire.y1, wire.y2) ||
-        p.y > std::max(wire.y1, wire.y2)) {
-        return false;
-    }
-    const long double dx = static_cast<long double>(wire.x2) - wire.x1;
-    const long double dy = static_cast<long double>(wire.y2) - wire.y1;
-    return (static_cast<long double>(p.x) - wire.x1) * dy == (static_cast<long double>(p.y) - wire.y1) * dx;
+    const __int128 cross = static_cast<__int128>(wire.x2 - wire.x1) * (p.y - wire.y1) -
+                           static_cast<__int128>(wire.y2 - wire.y1) * (p.x - wire.x1);
+    return cross == 0 && p.x >= std::min(wire.x1, wire.x2) && p.x <= std::max(wire.x1, wire.x2) &&
+           p.y >= std::min(wire.y1, wire.y2) && p.y <= std::max(wire.y1, wire.y2);
 }
 
-// Nets from wires joined at shared endpoints. A pin on a wire is a term of that wire's net; a pin
-// on wires of two nets is refused, since the converter cannot tell which one Xschem connects.
-void buildNetsFromWires(const std::vector<WireRec> &wires, const std::vector<XschemPin> &pins, Block &block)
+// Calls hit(i, w) for each points[i] and one wire w it lies on, per line through the point: wires
+// of one row (or column) that share a point overlap and are joined anyway. Horizontal and vertical
+// wires are swept per line; diagonal ones are rare and checked one by one.
+template <typename Hit>
+void forEachTouch(const std::vector<WireRec> &wires, const std::vector<PointKey> &points, Hit hit)
+{
+    struct Span {
+        std::int64_t from, to;
+        std::size_t wire;
+    };
+    using Ends = std::vector<std::pair<std::int64_t, std::size_t>>;
+    std::map<std::int64_t, std::vector<Span>> rows, columns;
+    std::map<std::int64_t, Ends> rowPoints, columnPoints;
+    std::vector<std::size_t> diagonals;
+    for (std::size_t i = 0; i < wires.size(); ++i) {
+        const WireRec &w = wires[i];
+        if (w.y1 == w.y2) rows[w.y1].push_back({std::min(w.x1, w.x2), std::max(w.x1, w.x2), i});
+        else if (w.x1 == w.x2) columns[w.x1].push_back({std::min(w.y1, w.y2), std::max(w.y1, w.y2), i});
+        else diagonals.push_back(i);
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        rowPoints[points[i].y].push_back({points[i].x, i});
+        columnPoints[points[i].x].push_back({points[i].y, i});
+    }
+    auto sweep = [&](std::vector<Span> &spans, Ends &ends) {
+        std::sort(spans.begin(), spans.end(), [](const Span &a, const Span &b) { return a.from < b.from; });
+        std::sort(ends.begin(), ends.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        std::size_t next = 0;
+        const Span *reach = nullptr; // the started span reaching furthest
+        for (const auto &[position, point] : ends) {
+            for (; next < spans.size() && spans[next].from <= position; ++next)
+                if (!reach || spans[next].to > reach->to) reach = &spans[next];
+            if (reach && reach->to >= position) hit(point, reach->wire);
+        }
+    };
+    for (auto &[y, spans] : rows) sweep(spans, rowPoints[y]);
+    for (auto &[x, spans] : columns) sweep(spans, columnPoints[x]);
+    for (const std::size_t d : diagonals)
+        for (std::size_t i = 0; i < points.size(); ++i)
+            if (touches(wires[d], points[i])) hit(i, d);
+}
+
+// "(x, y)" in editor units, for messages.
+std::string pointText(const PointKey &p)
+{
+    std::ostringstream at;
+    writeCoord(at << '(', p.x);
+    writeCoord(at << ", ", p.y);
+    at << ')';
+    return at.str();
+}
+
+// Nets of a schematic read without symbols: wires joined at shared endpoints.
+void buildNetsFromWires(const std::vector<WireRec> &wires, Block &block)
 {
     if (wires.empty()) {
         return;
@@ -990,26 +1040,6 @@ void buildNetsFromWires(const std::vector<WireRec> &wires, const std::vector<Xsc
         groups[root].push_back({wire.x1, wire.y1});
         groups[root].push_back({wire.x2, wire.y2});
     }
-    for (const XschemPin &pin : pins) {
-        const PointKey at{pin.at.x, pin.at.y};
-        std::optional<PointKey> net;
-        for (const WireRec &wire : wires) {
-            if (!pointOnSegment(at, wire)) {
-                continue;
-            }
-            const PointKey root = uf.find({wire.x1, wire.y1});
-            if (net && !(*net == root)) {
-                std::ostringstream where;
-                writeCoord(where << '(', at.x);
-                writeCoord(where << ", ", at.y);
-                throw std::runtime_error("A device pin at " + where.str() + ") lies on wires of two nets");
-            }
-            net = root;
-        }
-        if (net) {
-            groups.at(*net).push_back(at);
-        }
-    }
     int anonymous = 0;
     for (auto &entry : groups) {
         std::string netName = rootLabels.count(entry.first) ? rootLabels[entry.first]
@@ -1026,6 +1056,275 @@ void buildNetsFromWires(const std::vector<WireRec> &wires, const std::vector<Xsc
         block.nets().push_back(std::move(net));
     }
 }
+
+// Nets of a schematic read with symbols, as the netlister named them: per net its wire ends and the
+// instance pins that connect. Nets come in order of first appearance (wires, then pins).
+void buildNetsFromNetlist(const XschemNets &nets, const std::vector<WireRec> &wires, Block &block)
+{
+    std::unordered_map<std::string, std::size_t> index;
+    std::vector<std::unordered_map<PointKey, bool, PointKeyHash>> seen;
+    const auto addTerm = [&](const std::string &name, PointKey at) {
+        auto [it, added] = index.try_emplace(name, block.nets().size());
+        if (added) {
+            block.nets().emplace_back(name);
+            seen.emplace_back();
+        }
+        if (!seen[it->second].emplace(at, true).second) return;
+        block.nets()[it->second].terms().emplace_back(name, 0, Point{at.x, at.y});
+    };
+    for (std::size_t i = 0; i < wires.size(); ++i) {
+        const std::string &net = nets.wires.at(i);
+        if (net.empty()) continue; // spice_ignore: connects nothing
+        addTerm(net, {wires[i].x1, wires[i].y1});
+        addTerm(net, {wires[i].x2, wires[i].y2});
+    }
+    for (const XschemNets::Pin &pin : nets.pins) addTerm(pin.net, {pin.at.x, pin.at.y});
+}
+
+bool labelOrPinType(const std::string &type) { return type == "label" || type == "ipin" || type == "opin" || type == "iopin"; }
+
+// Xschem's netlister (netlist.c prepare_netlist_structs) on one schematic: labels and pins name
+// what they touch, then unnamed wires and instance pins get #netN. A name meeting another name is a
+// short (Xschem's signal_short) and throws, except a pin where wires cross and one of them is
+// unnamed: like Xschem, it keeps the net that named it first, and Xschem reports the short when
+// netlisting. Propagation uses a work stack, not recursion, so long wire chains do not overflow the
+// call stack.
+class Netlister {
+public:
+    struct Instance {
+        std::string name, type, lab;
+        std::vector<PointKey> at;
+        std::vector<std::string> pinNames;
+        std::vector<std::string> node; // empty = unnamed
+        bool ignored = false, shorted = false, passThrough = false;
+    };
+    struct Wire {
+        WireRec geometry;
+        bool ignored = false; // spice_ignore: Xschem's netlister skips it (skip_wire)
+        std::string node;
+    };
+
+    Netlister(std::vector<Instance> instances, std::vector<Wire> wires) : inst_(std::move(instances)), wire_(std::move(wires))
+    {
+        std::vector<PointKey> ends, pins;
+        std::vector<std::pair<std::size_t, std::size_t>> pinOf;
+        std::vector<WireRec> geometry;
+        std::vector<std::size_t> wireOf; // geometry index -> wire index; skipped wires touch nothing
+        for (std::size_t k = 0; k < wire_.size(); ++k) {
+            if (wire_[k].ignored) continue;
+            const WireRec &w = wire_[k].geometry;
+            geometry.push_back(w);
+            wireOf.push_back(k);
+            ends.push_back({w.x1, w.y1});
+            ends.push_back({w.x2, w.y2});
+        }
+        for (std::size_t i = 0; i < inst_.size(); ++i) {
+            for (std::size_t p = 0; p < inst_[i].at.size(); ++p) {
+                pinsAt_[inst_[i].at[p]].push_back({i, p});
+                pins.push_back(inst_[i].at[p]);
+                pinOf.push_back({i, p});
+            }
+        }
+        wiresOf_.resize(inst_.size());
+        for (std::size_t i = 0; i < inst_.size(); ++i) wiresOf_[i].resize(inst_[i].at.size());
+        touching_.resize(wire_.size());
+        pinsOn_.resize(wire_.size());
+        forEachTouch(geometry, ends, [&](std::size_t end, std::size_t g) {
+            const std::size_t a = wireOf[end / 2], b = wireOf[g];
+            if (a == b) return;
+            touching_[a].insert({b, ends[end]});
+            touching_[b].insert({a, ends[end]});
+        });
+        forEachTouch(geometry, pins, [&](std::size_t pin, std::size_t g) {
+            pinsOn_[wireOf[g]].push_back(pinOf[pin]);
+            wiresOf_[pinOf[pin].first][pinOf[pin].second].push_back(wireOf[g]);
+        });
+    }
+
+    // Names every wire and instance pin, in Xschem's order of naming.
+    void run()
+    {
+        for (std::size_t i = 0; i < inst_.size(); ++i) {
+            Instance &n = inst_[i];
+            if (n.ignored || n.at.empty() || !labelOrPinType(n.type)) continue;
+            if (n.lab.find("expr(") != std::string::npos || n.lab.find("expr_eng(") != std::string::npos)
+                throw std::runtime_error("Label " + n.name + " names its net with an expression (" + n.lab + "), which only Xschem can evaluate");
+            n.node[0] = n.lab;
+            if (n.lab.empty()) continue;
+            used_.insert(n.lab);
+            propagate({{Step::AttachedNets, i, 0}, {Step::AttachedInst, i, 0}});
+        }
+        for (std::size_t k = 0; k < wire_.size(); ++k) {
+            if (wire_[k].ignored || !wire_[k].node.empty()) continue;
+            wire_[k].node = unnamed();
+            propagate({{Step::WireCheck, k, 0}});
+        }
+        for (std::size_t i = 0; i < inst_.size(); ++i) {
+            if (inst_[i].ignored) continue;
+            for (std::size_t p = 0; p < inst_[i].at.size(); ++p) {
+                if (!inst_[i].node[p].empty()) continue;
+                setNode(i, p, unnamed());
+                propagate({{Step::AttachedInst, i, p}});
+            }
+        }
+    }
+
+    // Whether pin p of instance i connects to anything: a wire, or a pin of another instance.
+    bool connected(std::size_t i, std::size_t p) const
+    {
+        if (!wiresOf_[i][p].empty()) return true;
+        const auto &here = pinsAt_.at(inst_[i].at[p]);
+        return std::any_of(here.begin(), here.end(), [&](const auto &other) { return other.first != i; });
+    }
+
+    const std::vector<Instance> &instances() const { return inst_; }
+    const std::vector<Wire> &wires() const { return wire_; }
+
+private:
+    // One of netlist.c's propagation calls, for a wire (a = wire) or an instance pin (a, b).
+    struct Step {
+        enum Kind { WireCheck, InstCheck, AttachedNets, AttachedInst } kind;
+        std::size_t a, b;
+    };
+
+    // Runs `steps` (first one first) and every step they lead to, depth first as Xschem recurses.
+    void propagate(std::initializer_list<Step> steps)
+    {
+        std::vector<Step> stack(std::rbegin(steps), std::rend(steps));
+        const auto push = [&](std::initializer_list<Step> next) { stack.insert(stack.end(), std::rbegin(next), std::rend(next)); };
+        while (!stack.empty()) {
+            const Step s = stack.back();
+            stack.pop_back();
+            switch (s.kind) {
+            case Step::WireCheck: wirecheck(s.a, push); break;
+            case Step::InstCheck: instcheck(s.a, s.b, push); break;
+            case Step::AttachedNets: nameAttachedNets(s.a, s.b, push); break;
+            case Step::AttachedInst: nameAttachedInst(s.a, s.b, push); break;
+            }
+        }
+    }
+
+    // signal_short: Xschem reports it and goes on; ROOM cannot store one point on two nets.
+    [[noreturn]] static void refuseShort(const std::string &a, const std::string &b, const PointKey &at)
+    {
+        throw std::runtime_error("Nets " + std::min(a, b) + " and " + std::max(a, b) + " are shorted at " + pointText(at) +
+                                 ": a short Xschem also reports; rename a label or move a wire or pin");
+    }
+
+    static bool unnamedNet(const std::string &name) { return name[0] == '#'; }
+
+    std::string unnamed()
+    {
+        do ++counter_; while (used_.count("net" + std::to_string(counter_)));
+        const std::string name = "#net" + std::to_string(counter_);
+        used_.insert(name);
+        return name;
+    }
+
+    // set_inst_node: a label or pin without a lab takes the name it gets (without '#'); run()'s label
+    // loop reads it back when it reaches that label, as Xschem's does.
+    void setNode(std::size_t i, std::size_t p, const std::string &name)
+    {
+        Instance &n = inst_[i];
+        n.node[p] = name;
+        used_.insert(name);
+        if (p == 0 && labelOrPinType(n.type) && n.lab.empty()) n.lab = name[0] == '#' ? name.substr(1) : name;
+    }
+
+    // name_attached_nets: wires touching pin p of instance i take its name.
+    template <typename Push>
+    void nameAttachedNets(std::size_t i, std::size_t p, Push push)
+    {
+        const std::string &name = inst_[i].node[p];
+        for (const std::size_t w : wiresOf_[i][p]) {
+            if (!wire_[w].node.empty()) {
+                if (wire_[w].node != name) refuseShort(wire_[w].node, name, inst_[i].at[p]);
+                continue;
+            }
+            wire_[w].node = name;
+            push({{Step::WireCheck, w, 0}});
+        }
+    }
+
+    // name_attached_inst: pins of other instances on the point of pin p of instance i take its name.
+    template <typename Push>
+    void nameAttachedInst(std::size_t i, std::size_t p, Push push)
+    {
+        const std::string &name = inst_[i].node[p];
+        for (const auto &[n, q] : pinsAt_.at(inst_[i].at[p])) {
+            if (n == i) continue;
+            if (!inst_[n].node[q].empty()) {
+                if (inst_[n].node[q] != name) refuseShort(inst_[n].node[q], name, inst_[i].at[p]);
+                continue;
+            }
+            setNode(n, q, name);
+            push({{Step::InstCheck, n, q}});
+        }
+    }
+
+    // wirecheck: the name of wire k reaches the pins on it and the wires touching it.
+    template <typename Push>
+    void wirecheck(std::size_t k, Push push)
+    {
+        const std::string &name = wire_[k].node;
+        for (const auto &[n, q] : pinsOn_[k]) {
+            if (!inst_[n].node[q].empty()) {
+                // A pin where wires cross keeps the net that named it first (a label's before a made-up
+                // one), as in Xschem; only two label names meeting there is a short we refuse.
+                if (inst_[n].node[q] != name && !unnamedNet(inst_[n].node[q]) && !unnamedNet(name))
+                    refuseShort(inst_[n].node[q], name, inst_[n].at[q]);
+                continue;
+            }
+            setNode(n, q, name);
+            push({{Step::InstCheck, n, q}});
+        }
+        for (const auto &[w, at] : touching_[k]) {
+            if (!wire_[w].node.empty()) {
+                if (wire_[w].node != name) refuseShort(wire_[w].node, name, at);
+                continue;
+            }
+            wire_[w].node = name;
+            push({{Step::WireCheck, w, 0}});
+        }
+    }
+
+    // instcheck: a pass-through instance hands the name of pin p to its pins of the same name
+    // (all its pins when shorted).
+    template <typename Push>
+    void instcheck(std::size_t i, std::size_t p, Push push)
+    {
+        Instance &n = inst_[i];
+        if (n.ignored) return;
+        if (n.type == "bus_tap" && n.at.size() > 1 && p == 1)
+            throw std::runtime_error("Bus tap " + n.name + " is not supported: its net name depends on bus slicing only Xschem does");
+        if (!n.shorted && !n.passThrough) return;
+        for (std::size_t j = 0; j < n.at.size(); ++j) {
+            if (j == p || (!n.shorted && n.pinNames[j] != n.pinNames[p])) continue;
+            if (!n.node[j].empty()) {
+                if (n.node[j] != n.node[p]) refuseShort(n.node[j], n.node[p], n.at[j]);
+                continue;
+            }
+            setNode(i, j, n.node[p]);
+            push({{Step::AttachedNets, i, j}, {Step::AttachedInst, i, j}});
+        }
+    }
+
+    struct Touch {
+        std::size_t wire;
+        PointKey at; // a point where the two wires touch
+        bool operator<(const Touch &other) const { return wire < other.wire; }
+    };
+
+    std::vector<Instance> inst_;
+    std::vector<Wire> wire_;
+    std::unordered_map<PointKey, std::vector<std::pair<std::size_t, std::size_t>>, PointKeyHash> pinsAt_;
+    std::vector<std::vector<std::vector<std::size_t>>> wiresOf_; // per instance and pin: wires it lies on
+    std::vector<std::set<Touch>> touching_;                       // per wire: wires touching it
+    std::vector<std::vector<std::pair<std::size_t, std::size_t>>> pinsOn_; // per wire: (instance, pin) on it
+    std::set<std::string> used_;
+    int counter_ = 0;
+};
+
 
 void parseVersionRecord(const std::string &raw, SourceInfo &info)
 {
@@ -2648,64 +2947,84 @@ std::vector<Property> parseAttributes(const std::string &encoded)
     return props;
 }
 
-std::vector<XschemPin> instancePins(const std::vector<std::string> &records, XschemSymbols &symbols,
-                                    double dbuPerEditorUnit)
+XschemNets schematicNets(const std::vector<std::string> &records, XschemSymbols &symbols, double dbuPerEditorUnit)
 {
+    auto value = [](const std::vector<Property> &props, const char *name) {
+        const std::string *v = findProperty(props, name);
+        return v ? *v : std::string();
+    };
+    auto ignored = [](const std::string &v) { return xschemTrue(v) || v == "open"; };
+    auto dbu = [&](double units) { return editorUnitsToDbu(units, dbuPerEditorUnit); };
     bool oldFormat = true; // a file without file_version is 1.0 (read_xschem_file)
     std::vector<Record> components;
+    std::vector<Netlister::Wire> wires;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const std::string &raw = records[i];
-        if (raw.empty()) {
-            continue;
-        }
+        if (raw.empty()) continue;
         if (raw[0] == '[') { // a symbol embedded after its instance
             std::vector<std::string> body;
-            for (++i; i < records.size() && records[i].rfind(']', 0) != 0; ++i) {
-                body.push_back(records[i]);
-            }
-            if (i == records.size()) {
-                throw std::runtime_error("Embedded Xschem symbol without closing ]");
-            }
-            if (!components.empty()) { // Xschem skips a block with no instance before it
-                symbols.addEmbedded(components.back().text, body, oldFormat);
-            }
+            for (++i; i < records.size() && records[i].rfind(']', 0) != 0; ++i) body.push_back(records[i]);
+            if (i == records.size()) throw std::runtime_error("Embedded Xschem symbol without closing ]");
+            if (components.empty()) continue; // Xschem skips a block with no instance before it
+            symbols.addEmbedded(components.back().text, body, oldFormat);
             continue;
         }
         if (raw[0] == 'v') {
-            const auto props = parseAttributes(parseRecord(raw).attributes);
-            const std::string *version = findProperty(props, "file_version");
-            oldFormat = !version || version->empty() || *version == "1.0";
+            const std::string version = value(parseAttributes(parseRecord(raw).attributes), "file_version");
+            oldFormat = version.empty() || version == "1.0";
         } else if (raw[0] == 'C') {
             Record r = parseRecord(raw);
             r.text = decodeString(r.text);
             components.push_back(std::move(r));
+        } else if (raw[0] == 'N') {
+            const Record r = parseRecord(raw);
+            const auto props = parseAttributes(r.attributes);
+            wires.push_back({{dbu(r.values[0]), dbu(r.values[1]), dbu(r.values[2]), dbu(r.values[3]), value(props, "lab")},
+                             ignored(value(props, "spice_ignore")), {}});
         }
     }
-    std::vector<XschemPin> pins;
-    for (std::size_t i = 0; i < components.size(); ++i) {
-        const Record &c = components[i];
-        const std::string *nameProperty = findProperty(parseAttributes(c.attributes), "name");
-        const std::string name = nameProperty ? *nameProperty : std::string();
+    std::vector<Netlister::Instance> instances;
+    for (const Record &c : components) {
+        Netlister::Instance n;
+        const auto props = parseAttributes(c.attributes);
+        n.name = value(props, "name");
         const XschemSymbol *symbol = nullptr;
         try {
             symbol = symbols.find(c.text, oldFormat);
         } catch (const std::exception &e) {
-            throw std::runtime_error("Instance " + name + " (symbol " + c.text + "): " + e.what());
+            throw std::runtime_error("Instance " + n.name + " (symbol " + c.text + "): " + e.what());
         }
-        if (!symbol) {
-            throw std::runtime_error("Instance " + name + ": symbol " + c.text + " not found (" +
-                                     symbols.searchDescription() + ")");
-        }
+        if (!symbol)
+            throw std::runtime_error("Instance " + n.name + ": symbol " + c.text + " not found (" + symbols.searchDescription() + ")");
+        n.type = value(symbol->attributes, "type");
+        n.lab = value(props, "lab");
+        const std::string own = value(props, "spice_ignore"), shared = value(symbol->attributes, "spice_ignore");
+        n.ignored = ignored(own) || ignored(shared);
+        n.shorted = own == "short" || shared == "short";
+        std::set<std::string> names;
         for (const auto &pin : symbol->pins) {
             const auto [x, y] = placeSymbolPoint(pin.x, pin.y, c.values[0], c.values[1], c.rotation, c.flip);
-            pins.push_back({Point{editorUnitsToDbu(x, dbuPerEditorUnit), editorUnitsToDbu(y, dbuPerEditorUnit)}, i});
+            n.at.push_back({dbu(x), dbu(y)});
+            n.pinNames.push_back(pin.name);
+            n.passThrough = !names.insert(pin.name).second || n.passThrough;
         }
+        n.node.resize(n.at.size());
+        instances.push_back(std::move(n));
     }
-    return pins;
+    Netlister netlister(std::move(instances), std::move(wires));
+    netlister.run();
+    XschemNets nets;
+    for (const auto &w : netlister.wires()) nets.wires.push_back(w.ignored ? std::string() : w.node);
+    for (std::size_t i = 0; i < netlister.instances().size(); ++i) {
+        const auto &n = netlister.instances()[i];
+        for (std::size_t p = 0; p < n.at.size(); ++p)
+            if (!n.node[p].empty() && netlister.connected(i, p)) nets.pins.push_back({Point{n.at[p].x, n.at[p].y}, n.node[p]});
+    }
+    return nets;
 }
 
 void importRecords(const std::vector<std::string> &records, Cell &cell, CellContent &content,
-                   std::vector<std::string> &warnings, const std::vector<XschemPin> &pins)
+                   std::vector<std::string> &warnings, const XschemNets *nets)
 {
     Block &block = content.block();
     block.instances().clear();
@@ -2747,6 +3066,14 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
         }
         case 'N': {
             WireRec wire = parseNetRecord(raw, warnings);
+            if (nets) {
+                // The lab an Xschem save after netlisting writes, except that a wire without lab
+                // gets no made-up one; a skipped (spice_ignore) wire keeps its own.
+                const std::string &net = nets->wires.at(wires.size());
+                if (!net.empty() && !(wire.label.empty() && net[0] == '#')) {
+                    wire.label = net;
+                }
+            }
             wires.push_back(wire);
             Shape::PathData path;
             path.layerId = wireLayer;
@@ -2783,7 +3110,11 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
             break;
         }
     }
-    buildNetsFromWires(wires, pins, block);
+    if (nets) {
+        buildNetsFromNetlist(*nets, wires, block);
+    } else {
+        buildNetsFromWires(wires, block);
+    }
     block.recomputeBBox();
     if (content.dbuPerEditorUnit() <= 0.0) {
         content.setDbuPerEditorUnit(g_dbuPerEditorUnit);
@@ -2870,7 +3201,21 @@ void exportRecords(std::ostream &out, const Cell &cell, const CellContent &conte
 
     std::vector<Shape::PathData> wirePaths;
     std::vector<std::vector<Property>> wirePropsOwned;
+    std::vector<const Shape *> orderedShapes;
     for (const Shape &shape : block.shapes()) {
+        orderedShapes.push_back(&shape);
+    }
+    // Wires in source order (kPropWireIndex): compact storage may have regrouped them.
+    std::stable_sort(orderedShapes.begin(), orderedShapes.end(), [](const Shape *a, const Shape *b) {
+        const std::string *left = findProperty(a->properties(), kPropWireIndex);
+        const std::string *right = findProperty(b->properties(), kPropWireIndex);
+        if (left == nullptr || right == nullptr) {
+            return left != nullptr && right == nullptr;
+        }
+        return std::stoull(*left) < std::stoull(*right);
+    });
+    for (const Shape *ordered : orderedShapes) {
+        const Shape &shape = *ordered;
         if (layerPurpose(working, shapeLayerId(shape)) != LayerPurpose::Wire) {
             continue;
         }
