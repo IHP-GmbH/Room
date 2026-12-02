@@ -12,6 +12,10 @@ if(ROOM_BUILD_TESTS)
     target_link_libraries(safe_save_test PRIVATE room_utils)
     add_test(NAME safe_save COMMAND safe_save_test "${_ctest_out}/safe_save" "${_sample_gds}")
 
+    add_executable(object_ids_unit tests/object_ids_unit.cpp)
+    target_link_libraries(object_ids_unit PRIVATE room_utils room)
+    add_test(NAME object_ids_unit COMMAND object_ids_unit "${_ctest_out}/object_ids")
+
     add_executable(gds_room_roundtrip tests/gds_room_roundtrip.cpp)
     target_link_libraries(gds_room_roundtrip PRIVATE room_utils)
 

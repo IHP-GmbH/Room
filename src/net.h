@@ -4,6 +4,7 @@
 #include "types.h"
 
 #include <string>
+#include <cstdint>
 #include <vector>
 
 namespace room {
@@ -23,10 +24,15 @@ public:
     std::vector<Term> &                                 terms() { return m_terms; }
     const std::vector<Term> &                           terms() const { return m_terms; }
 
+    /// Object id, unique per block across shapes, instances and nets; 0 = unassigned (object_ids.h).
+    std::uint64_t                                       id() const { return m_id; }
+    void                                                setId(std::uint64_t id) { m_id = id; }
+
 private:
     std::string                                         m_name;
     SigType                                             m_sigType;
     std::vector<Term>                                   m_terms;
+    std::uint64_t                                       m_id = 0;
 };
 
 } // namespace room
