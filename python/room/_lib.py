@@ -250,6 +250,33 @@ def _bind(lib: ctypes.CDLL) -> ctypes.CDLL:
     lib.room_db_shape_rect.restype = c_int
     lib.room_db_add_rect.argtypes = [c_void_p, c_int, c_int, c_uint32, c_int64, c_int64, c_int64, c_int64]
     lib.room_db_add_rect.restype = c_int
+    lib.room_db_add_rounded_rect.argtypes = [
+        c_void_p,
+        c_int,
+        c_int,
+        c_uint32,
+        c_int64,
+        c_int64,
+        c_int64,
+        c_int64,
+        c_int64,
+        c_double,
+    ]
+    lib.room_db_add_rounded_rect.restype = c_int
+    lib.room_db_shape_polygon_point_count.argtypes = [c_void_p, c_int, c_int, c_int]
+    lib.room_db_shape_polygon_point_count.restype = c_int
+    lib.room_db_shape_polygon_point.argtypes = [
+        c_void_p,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        POINTER(c_int64),
+        POINTER(c_int64),
+    ]
+    lib.room_db_shape_polygon_point.restype = c_int
+    lib.room_db_shape_layer_id.argtypes = [c_void_p, c_int, c_int, c_int, POINTER(c_uint32)]
+    lib.room_db_shape_layer_id.restype = c_int
     lib.room_db_shape_prop_count.argtypes = [c_void_p, c_int, c_int, c_int]
     lib.room_db_shape_prop_count.restype = c_int
     lib.room_db_shape_prop_get.argtypes = [

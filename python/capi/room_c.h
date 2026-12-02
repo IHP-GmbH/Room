@@ -113,6 +113,16 @@ ROOM_C_API int room_db_shape_rect(const RoomDb *db, int cell_index, int content_
                                   RoomRectC *out);
 ROOM_C_API int room_db_add_rect(RoomDb *db, int cell_index, int content_index, uint32_t layer_id,
                                 int64_t llx, int64_t lly, int64_t urx, int64_t ury);
+/*! Append a rounded-rect polygon (tessellated hull + curve.* exact props). Returns shape index. */
+ROOM_C_API int room_db_add_rounded_rect(RoomDb *db, int cell_index, int content_index, uint32_t layer_id,
+                                        int64_t llx, int64_t lly, int64_t urx, int64_t ury,
+                                        int64_t radius, double chord_error_dbu);
+ROOM_C_API int room_db_shape_polygon_point_count(const RoomDb *db, int cell_index, int content_index,
+                                                 int shape_index);
+ROOM_C_API int room_db_shape_polygon_point(const RoomDb *db, int cell_index, int content_index,
+                                           int shape_index, int point_index, int64_t *x, int64_t *y);
+ROOM_C_API int room_db_shape_layer_id(const RoomDb *db, int cell_index, int content_index, int shape_index,
+                                      uint32_t *out_layer_id);
 ROOM_C_API int room_db_shape_prop_count(const RoomDb *db, int cell_index, int content_index, int shape_index);
 ROOM_C_API int room_db_shape_prop_get(const RoomDb *db, int cell_index, int content_index, int shape_index,
                                       int prop_index, char *name, size_t name_len, char *value,

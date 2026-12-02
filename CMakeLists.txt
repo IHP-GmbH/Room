@@ -142,6 +142,7 @@ add_library(room_utils STATIC
     utils/qucs_importer.cpp
     utils/qucs_exporter.cpp
     utils/pulse_params.cpp
+    utils/curved_boundary.cpp
     utils/qucs_block_codec.cpp
     utils/coord_scale.cpp
     utils/net_name_propagation.cpp

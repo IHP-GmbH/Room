@@ -93,6 +93,29 @@ class Rect:
 
 
 @dataclass(frozen=True)
+class Polygon:
+    """Decoded polygon payload (optionally with curve.* exact-boundary metadata)."""
+
+    layer_id: int
+    points: list[tuple[int, int]]
+    properties: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def curve_kind(self) -> str | None:
+        return self.properties.get("curve.kind")
+
+    @property
+    def curve_radius(self) -> int | None:
+        raw = self.properties.get("curve.radius")
+        if raw is None:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+
+
+@dataclass(frozen=True)
 class Instance:
     """Placement of a child cell.
 
@@ -182,16 +205,77 @@ class CellContent:
             raise RuntimeError("bbox unavailable")
         return Box(out.llx, out.lly, out.urx, out.ury, bool(out.empty))
 
-    def shapes(self) -> list[Rect | dict]:
-        """Geometry list (C++ ``block().shapes()``). Rectangles are ``Rect``; other kinds are dicts."""
+    def _shape_properties(self, shape_index: int) -> dict[str, str]:
+        props: dict[str, str] = {}
+        name_buf = ctypes.create_string_buffer(256)
+        value_buf = ctypes.create_string_buffer(1024)
+        nprops = self._db._lib.room_db_shape_prop_count(
+            self._db._ptr, self._cell_index, self._content_index, shape_index
+        )
+        for pi in range(nprops):
+            if (
+                self._db._lib.room_db_shape_prop_get(
+                    self._db._ptr,
+                    self._cell_index,
+                    self._content_index,
+                    shape_index,
+                    pi,
+                    name_buf,
+                    len(name_buf),
+                    value_buf,
+                    len(value_buf),
+                )
+                != 0
+            ):
+                continue
+            props[_lib.decode(name_buf.value)] = _lib.decode(value_buf.value)
+        return props
+
+    def shapes(self) -> list[Rect | Polygon | dict]:
+        """Geometry list (C++ ``block().shapes()``). Rect/Polygon decoded; other kinds are dicts."""
         count = self._db._lib.room_db_shape_count(self._db._ptr, self._cell_index, self._content_index)
-        result: list[Rect | dict] = []
+        result: list[Rect | Polygon | dict] = []
         for i in range(count):
             st = ShapeType(self._db._lib.room_db_shape_type(self._db._ptr, self._cell_index, self._content_index, i))
             if st == ShapeType.RECT:
                 rect = _lib.RoomRectC()
                 if self._db._lib.room_db_shape_rect(self._db._ptr, self._cell_index, self._content_index, i, rect) == 0:
                     result.append(Rect(rect.layer_id, rect.llx, rect.lly, rect.urx, rect.ury))
+            elif st == ShapeType.POLYGON:
+                npts = self._db._lib.room_db_shape_polygon_point_count(
+                    self._db._ptr, self._cell_index, self._content_index, i
+                )
+                if npts < 0:
+                    result.append({"type": "polygon", "index": i})
+                    continue
+                points: list[tuple[int, int]] = []
+                x = ctypes.c_int64()
+                y = ctypes.c_int64()
+                for pi in range(npts):
+                    if (
+                        self._db._lib.room_db_shape_polygon_point(
+                            self._db._ptr,
+                            self._cell_index,
+                            self._content_index,
+                            i,
+                            pi,
+                            ctypes.byref(x),
+                            ctypes.byref(y),
+                        )
+                        != 0
+                    ):
+                        continue
+                    points.append((int(x.value), int(y.value)))
+                layer = ctypes.c_uint32()
+                layer_id = 0
+                if (
+                    self._db._lib.room_db_shape_layer_id(
+                        self._db._ptr, self._cell_index, self._content_index, i, ctypes.byref(layer)
+                    )
+                    == 0
+                ):
+                    layer_id = int(layer.value)
+                result.append(Polygon(layer_id=layer_id, points=points, properties=self._shape_properties(i)))
             else:
                 result.append({"type": st.name.lower(), "index": i})
         return result
@@ -202,6 +286,33 @@ class CellContent:
         )
         if idx < 0:
             raise RuntimeError("failed to add rect")
+        return int(idx)
+
+    def add_rounded_rect(
+        self,
+        layer_id: int,
+        llx: int,
+        lly: int,
+        urx: int,
+        ury: int,
+        radius: int,
+        chord_error: float = 1.0,
+    ) -> int:
+        """Append a rounded rectangle as tessellated polygon + exact ``curve.*`` properties."""
+        idx = self._db._lib.room_db_add_rounded_rect(
+            self._db._ptr,
+            self._cell_index,
+            self._content_index,
+            int(layer_id),
+            int(llx),
+            int(lly),
+            int(urx),
+            int(ury),
+            int(radius),
+            float(chord_error),
+        )
+        if idx < 0:
+            raise RuntimeError("failed to add rounded rect")
         return int(idx)
 
     def instances(self) -> list[Instance]:

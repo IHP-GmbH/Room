@@ -2,6 +2,7 @@
 
 #include "database.h"
 #include "file_summary.h"
+#include "curved_boundary.h"
 #include "gds_exporter.h"
 #include "gds_importer.h"
 #include "qucs_exporter.h"
@@ -507,6 +508,106 @@ int room_db_add_rect(RoomDb *db, int cell_index, int content_index, uint32_t lay
     content->block().shapes().emplace_back(std::move(data));
     content->block().recomputeBBox();
     return static_cast<int>(content->block().shapes().size()) - 1;
+}
+
+int room_db_add_rounded_rect(RoomDb *db, int cell_index, int content_index, uint32_t layer_id,
+                             int64_t llx, int64_t lly, int64_t urx, int64_t ury, int64_t radius,
+                             double chord_error_dbu)
+{
+    if (!db) {
+        return -1;
+    }
+    room::CellContent *content = content_at(db->db, cell_index, content_index);
+    if (!content) {
+        return -1;
+    }
+    auto shaped = room::makeRoundedRectPolygon(room::Box(llx, lly, urx, ury), radius, layer_id,
+                                               chord_error_dbu);
+    if (!shaped) {
+        return -1;
+    }
+    content->block().shapes().push_back(std::move(*shaped));
+    content->block().recomputeBBox();
+    return static_cast<int>(content->block().shapes().size()) - 1;
+}
+
+int room_db_shape_polygon_point_count(const RoomDb *db, int cell_index, int content_index,
+                                      int shape_index)
+{
+    if (!db) {
+        return -1;
+    }
+    const room::CellContent *content = content_at(db->db, cell_index, content_index);
+    if (!content) {
+        return -1;
+    }
+    const auto &shapes = content->block().shapes();
+    if (shape_index < 0 || static_cast<size_t>(shape_index) >= shapes.size()) {
+        return -1;
+    }
+    const room::Shape::PolygonData *poly = shapes[static_cast<size_t>(shape_index)].polygon();
+    if (!poly) {
+        return -1;
+    }
+    return static_cast<int>(poly->points.size());
+}
+
+int room_db_shape_polygon_point(const RoomDb *db, int cell_index, int content_index, int shape_index,
+                                int point_index, int64_t *x, int64_t *y)
+{
+    if (!db || !x || !y) {
+        return -1;
+    }
+    const room::CellContent *content = content_at(db->db, cell_index, content_index);
+    if (!content) {
+        return -1;
+    }
+    const auto &shapes = content->block().shapes();
+    if (shape_index < 0 || static_cast<size_t>(shape_index) >= shapes.size()) {
+        return -1;
+    }
+    const room::Shape::PolygonData *poly = shapes[static_cast<size_t>(shape_index)].polygon();
+    if (!poly || point_index < 0 || static_cast<size_t>(point_index) >= poly->points.size()) {
+        return -1;
+    }
+    *x = poly->points[static_cast<size_t>(point_index)].x;
+    *y = poly->points[static_cast<size_t>(point_index)].y;
+    return 0;
+}
+
+int room_db_shape_layer_id(const RoomDb *db, int cell_index, int content_index, int shape_index,
+                           uint32_t *out_layer_id)
+{
+    if (!db || !out_layer_id) {
+        return -1;
+    }
+    const room::CellContent *content = content_at(db->db, cell_index, content_index);
+    if (!content) {
+        return -1;
+    }
+    const auto &shapes = content->block().shapes();
+    if (shape_index < 0 || static_cast<size_t>(shape_index) >= shapes.size()) {
+        return -1;
+    }
+    const room::Shape &shape = shapes[static_cast<size_t>(shape_index)];
+    switch (shape.type()) {
+    case room::Shape::Type::Rect:
+        *out_layer_id = shape.rect()->layerId;
+        return 0;
+    case room::Shape::Type::Polygon:
+        *out_layer_id = shape.polygon()->layerId;
+        return 0;
+    case room::Shape::Type::Path:
+        *out_layer_id = shape.path()->layerId;
+        return 0;
+    case room::Shape::Type::Text:
+        *out_layer_id = shape.text()->layerId;
+        return 0;
+    case room::Shape::Type::Arc:
+        *out_layer_id = shape.arc()->layerId;
+        return 0;
+    }
+    return -1;
 }
 
 int room_db_shape_prop_count(const RoomDb *db, int cell_index, int content_index, int shape_index)

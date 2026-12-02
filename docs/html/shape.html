@@ -79,6 +79,7 @@
         <h2 id="details">Detailed Description</h2>
         <p>A <code>room::Shape</code> stores one piece of layout geometry inside a <a href="block.html">Block</a>. The active variant is selected by <code>type()</code>; use the matching accessor (<code>rect()</code>, <code>polygon()</code>, …) to read payload data. Each variant carries a <code>layerId</code> index into the view or library <a href="types.html#layerspec">LayerSpec</a> table—not a raw GDS layer number.</p>
         <p>Shapes may carry <a href="property.html">Property</a> lists (for example GDS user attributes encoded as <code>gds.prop.&lt;attr&gt;</code> after import).</p>
+        <p>Rounded / filleted rectangles are created with <code>room::makeRoundedRectPolygon</code> in <code>utils/curved_boundary.h</code>: a tessellated <code>Polygon</code> for GDS/OAS tools plus exact <code>curve.*</code> properties for ROOM round-trip. Use <code>simplifiedPolygonForExport()</code> to drop the exact metadata before writing a linear-only interchange file.</p>
 
         <h2>Member Type Documentation</h2>
 

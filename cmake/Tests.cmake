@@ -53,6 +53,9 @@ if(ROOM_BUILD_TESTS)
     add_executable(touchstone_to_spice_unit tests/touchstone_to_spice_unit.cpp)
     target_link_libraries(touchstone_to_spice_unit PRIVATE room_utils)
 
+    add_executable(curved_boundary_unit tests/curved_boundary_unit.cpp)
+    target_link_libraries(curved_boundary_unit PRIVATE room_utils)
+
     add_executable(encapsulation_roundtrip tests/encapsulation_roundtrip.cpp)
     target_link_libraries(encapsulation_roundtrip PRIVATE room_utils)
 
@@ -233,6 +236,16 @@ if(ROOM_BUILD_TESTS)
     )
     set_tests_properties(touchstone_to_spice_unit PROPERTIES
         LABELS "room;emmodel;spice"
+        TIMEOUT 30
+    )
+
+    add_test(
+        NAME curved_boundary_unit
+        COMMAND curved_boundary_unit "${_ctest_out}"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(curved_boundary_unit PROPERTIES
+        LABELS "room;geometry;curve"
         TIMEOUT 30
     )
 

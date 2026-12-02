@@ -51,3 +51,28 @@ def test_get_or_create_is_idempotent():
         b = db.get_or_create_cell("A")
         assert a.name() == b.name() == "A"
         assert len(db.cells()) == 1
+
+
+def test_add_rounded_rect_dual_representation(tmp_path: Path):
+    path = tmp_path / "rounded.layout.room"
+
+    with room.create() as db:
+        db.generator = "python-rounded-rect-test"
+        db.add_layer(1, 0, "Metal1", LayerPurpose.DRAWING)
+        cell = db.get_or_create_cell("PAD")
+        layout = cell.ensure_content(ViewType.LAYOUT, dbu_per_micron=1000.0)
+        idx = layout.add_rounded_rect(
+            layer_id=0, llx=0, lly=0, urx=10000, ury=4000, radius=500, chord_error=2.0
+        )
+        assert idx == 0
+        db.save(path)
+
+    with room.open(path) as db:
+        layout = db.find_cell("PAD").layout()
+        polys = [s for s in layout.shapes() if isinstance(s, room.Polygon)]
+        assert len(polys) == 1
+        poly = polys[0]
+        assert len(poly.points) > 4
+        assert poly.curve_kind == "rounded_rect"
+        assert poly.curve_radius == 500
+        assert poly.properties.get("curve.approx") == "1"
