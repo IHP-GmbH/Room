@@ -19,11 +19,12 @@ include("${ROOM_ROOT}/cmake/Coverage.cmake")
 option(ROOM_BOOTSTRAP_CAPNP "Build Cap'n Proto automatically when capnp-install is missing" ON)
 option(ROOM_BUILD_EXAMPLES "Build ROOM example command-line tools" ON)
 option(ROOM_BUILD_XSCHEM_TCL "Build Tcl extension (roomtcl.so) for in-process Xschem integration" OFF)
+option(ROOM_BUILD_XSCHEM_NATIVE "Build the native Xschem adapter (libroom_xschem)" OFF)
 # When embedded (e.g. Qucs-S), enable explicitly so cmake --install of the ROOM
 # binary dir still installs libraries/headers needed by packaging.
 option(ROOM_INSTALL "Install ROOM libraries, headers, and CMake package" ${_ROOM_TOP_LEVEL})
 
-if(ROOM_BUILD_XSCHEM_TCL)
+if(ROOM_BUILD_XSCHEM_TCL OR ROOM_BUILD_XSCHEM_NATIVE)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
@@ -280,6 +281,10 @@ include("${ROOM_ROOT}/cmake/Tests.cmake")
 
 if(ROOM_BUILD_XSCHEM_TCL)
     add_subdirectory(integrations/xschem_tcl)
+endif()
+
+if(ROOM_BUILD_XSCHEM_NATIVE)
+    add_subdirectory(integrations/xschem_native)
 endif()
 
 option(ROOM_BUILD_PYTHON "Build ROOM Python bindings (room_c + ctypes package)" ON)

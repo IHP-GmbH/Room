@@ -239,6 +239,40 @@ int main(int argc, char **argv)
         check("wires are exported in source order after a ROOM save", exported == wireEnds(wires), "got\n" + exported);
     }
 
+    {
+        // Read with symbols, instances stay as Xschem has them: gnd.sym and launcher.sym keep their
+        // reference and every attribute (no Qucs mapping), and the export writes them back as read.
+        // A file_version 1.0 file stores references as Xschem loads them, with .sym.
+        const auto components = [](const std::string &text) {
+            std::istringstream lines(text);
+            std::string out;
+            for (std::string line; std::getline(lines, line);)
+                if (line.rfind("C ", 0) == 0) out += line + "\n";
+            return out;
+        };
+        const auto roundTrip = [&](const std::string &file, const std::string &text) {
+            std::ofstream(g_scratch / file) << text;
+            room::XschemImporter::Options options;
+            options.libraryPath = g_library;
+            room::XschemImporter importer(options);
+            room::Database db = importer.importFile((g_scratch / file).string());
+            if (!importer.errors().empty()) return "conversion failed: " + importer.errors().front();
+            const std::string room = (g_scratch / (file + ".room")).string();
+            db.saveToFile(room, room::ViewType::Schematic);
+            const room::Database reloaded = room::Database::loadFromFile(room);
+            return components(room::XschemExporter().exportCellToString(reloaded, reloaded.lib().cells().at(0).name()));
+        };
+        const std::string devices = "C {devices/res.sym} 0 0 0 0 {name=R1 value=1k m=1}\n"
+                                    "C {devices/gnd.sym} 0 30 0 0 {name=l1 lab=GND}\n"
+                                    "C {devices/vdd.sym} 0 -30 0 0 {name=l2 lab=VDD}\n"
+                                    "C {devices/launcher.sym} 100 100 0 0 {name=h1 descr=Run}\n";
+        const std::string stored = roundTrip("stored.sch", "v {xschem version=3.4.5 file_version=1.2}\n" + devices);
+        check("instances read with symbols are exported as read", stored == devices, "got\n" + stored);
+        const std::string old = roundTrip("old.sch", "G {}\nC {devices/res} 0 0 0 0 {name=R1}\nC {devices/gnd} 0 30 0 0 {name=l1 lab=GND}\n");
+        const std::string loaded = "C {devices/res.sym} 0 0 0 0 {name=R1}\nC {devices/gnd.sym} 0 30 0 0 {name=l1 lab=GND}\n";
+        check("references of a 1.0 file are stored as Xschem loads them", old == loaded, "got\n" + old);
+    }
+
     std::cout << (failures ? "FAILED " + std::to_string(failures) : std::string("xschem symbol pins OK")) << '\n';
     return failures ? 1 : 0;
 }

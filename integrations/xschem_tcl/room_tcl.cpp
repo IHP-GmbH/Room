@@ -5,6 +5,7 @@
 
 #include "room_paths.h"
 #include "xschem_bridge.h"
+#include "xschem_symbols.h"
 
 #include <tcl.h>
 
@@ -156,7 +157,7 @@ int CoreExportCellDataCmd(ClientData, Tcl_Interp *interp, int objc, Tcl_Obj *con
 int CoreImportDataCmd(ClientData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 {
     if (objc < 3) {
-        Tcl_WrongNumArgs(interp, 1, objv, "text roomPath ?-lib name? ?-cell name?");
+        Tcl_WrongNumArgs(interp, 1, objv, "text roomPath ?-lib name? ?-cell name? ?-library-path folders?");
         return TCL_ERROR;
     }
 
@@ -173,6 +174,13 @@ int CoreImportDataCmd(ClientData, Tcl_Interp *interp, int objc, Tcl_Obj *const o
             options.libName = value;
         } else if (flag == "-cell") {
             options.cellName = value;
+        } else if (flag == "-library-path") {
+            // Opt-in: read instance symbols as xschem_to_room --library-path does.
+            if (value.empty()) {
+                Tcl_SetObjResult(interp, Tcl_NewStringObj("-library-path needs at least one folder", -1));
+                return TCL_ERROR;
+            }
+            options.libraryPath = room::xschem::XschemSymbols::splitLibraryPath(value);
         } else {
             Tcl_SetObjResult(interp, Tcl_NewStringObj(("unknown flag: " + flag).c_str(), -1));
             return TCL_ERROR;
@@ -196,7 +204,7 @@ int CoreImportDataCmd(ClientData, Tcl_Interp *interp, int objc, Tcl_Obj *const o
 int CoreImportCmd(ClientData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 {
     if (objc < 3) {
-        Tcl_WrongNumArgs(interp, 1, objv, "inputPath roomPath ?-lib name? ?-cell name?");
+        Tcl_WrongNumArgs(interp, 1, objv, "inputPath roomPath ?-lib name? ?-cell name? ?-library-path folders?");
         return TCL_ERROR;
     }
 
@@ -213,6 +221,13 @@ int CoreImportCmd(ClientData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[
             options.libName = value;
         } else if (flag == "-cell") {
             options.cellName = value;
+        } else if (flag == "-library-path") {
+            // Opt-in: read instance symbols as xschem_to_room --library-path does.
+            if (value.empty()) {
+                Tcl_SetObjResult(interp, Tcl_NewStringObj("-library-path needs at least one folder", -1));
+                return TCL_ERROR;
+            }
+            options.libraryPath = room::xschem::XschemSymbols::splitLibraryPath(value);
         } else {
             Tcl_SetObjResult(interp, Tcl_NewStringObj(("unknown flag: " + flag).c_str(), -1));
             return TCL_ERROR;

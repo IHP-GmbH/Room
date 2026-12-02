@@ -28,6 +28,17 @@ void writeDatabase(schema::Database::Builder root, const Database &db, SaveOptio
 Database readDatabase(schema::Database::Reader root);
 
 /*!****************************************************************************************
+ * \brief Write one element's known fields into an existing builder.
+ *
+ * For editors that patch a stored message in place: fields this schema does not know stay
+ * in the builder.
+ *****************************************************************************************/
+void writeShape(schema::Shape::Builder builder, const Shape &shape);
+void writeInstance(schema::Instance::Builder builder, const Instance &instance);
+void writeNet(schema::Net::Builder builder, const Net &net);
+void writeLayerSpec(schema::LayerSpec::Builder builder, const LayerSpec &layer);
+
+/*!****************************************************************************************
  * \brief One cell header seen while streaming a layout file.
  *****************************************************************************************/
 struct VisitedCell {
