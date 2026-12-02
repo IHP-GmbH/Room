@@ -153,6 +153,7 @@ add_library(room_utils STATIC
     utils/em_model_netlist.cpp
     utils/xschem_format.cpp
     utils/xschem_io.cpp
+    utils/xschem_symbols.cpp
     utils/xschem_importer.cpp
     utils/xschem_exporter.cpp
     utils/primitive_resolver.cpp

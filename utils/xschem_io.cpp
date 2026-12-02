@@ -12,6 +12,7 @@
 #include "pulse_params.h"
 #include "shape.h"
 #include "xschem_format.h"
+#include "xschem_symbols.h"
 
 #include "block.h"
 #include "em_model_netlist.h"
@@ -26,6 +27,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <optional>
 #include <sstream>
 #include <unordered_map>
@@ -34,6 +36,15 @@ namespace room::xschem {
 namespace {
 
 double g_dbuPerEditorUnit = kXschemDbuPerEditorUnit;
+
+// A string stream that writes numbers as Xschem files need them in every locale: '.' decimals and
+// no digit grouping (streams take the global C++ locale).
+std::ostringstream numberStream()
+{
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    return stream;
+}
 
 std::string trim(const std::string &value)
 {
@@ -182,7 +193,7 @@ bool readDoubleToken(const std::string &text, std::size_t &pos, double &value)
     // Same number syntax as Xschem's %lf reads, including exponents (2e1).
     const char *start = text.c_str() + pos;
     char *end = nullptr;
-    const double parsed = std::strtod(start, &end);
+    const double parsed = strtodC(start, &end);
     if (end == start || !std::isfinite(parsed)) {
         return false;
     }
@@ -593,7 +604,7 @@ Instance instanceForQucsExport(const Instance &src)
                             mult = 1e6;
                             f.pop_back();
                         }
-                        return std::stod(f) * mult;
+                        return stodC(f) * mult;
                     };
                     const double f1 = spiceToHz(start);
                     const double f2 = spiceToHz(stop);
@@ -616,7 +627,7 @@ Instance instanceForQucsExport(const Instance &src)
             addProperty(inst.properties(), "only_toplevel", "true");
         } else if (resolvedModel == "NutmegEq" || logicalType == "NutmegEq") {
             // Post-process equations; keep as comments + let lines for ngspice.
-            std::ostringstream eq;
+            std::ostringstream eq = numberStream();
             eq << "* Qucs NutmegEq (S-param post)\n.control\n";
             for (int i = 1; i < 16; ++i) {
                 const std::string key = "param." + std::to_string(i);
@@ -956,7 +967,21 @@ std::uint32_t shapeLayerId(const Shape &shape)
     return 0;
 }
 
-void buildNetsFromWires(const std::vector<WireRec> &wires, Block &block)
+// Xschem's touch rule: a point on the segment, ends included.
+bool pointOnSegment(const PointKey &p, const WireRec &wire)
+{
+    if (p.x < std::min(wire.x1, wire.x2) || p.x > std::max(wire.x1, wire.x2) || p.y < std::min(wire.y1, wire.y2) ||
+        p.y > std::max(wire.y1, wire.y2)) {
+        return false;
+    }
+    const long double dx = static_cast<long double>(wire.x2) - wire.x1;
+    const long double dy = static_cast<long double>(wire.y2) - wire.y1;
+    return (static_cast<long double>(p.x) - wire.x1) * dy == (static_cast<long double>(p.y) - wire.y1) * dx;
+}
+
+// Nets from wires joined at shared endpoints. A pin on a wire is a term of that wire's net; a pin
+// on wires of two nets is refused, since the converter cannot tell which one Xschem connects.
+void buildNetsFromWires(const std::vector<WireRec> &wires, const std::vector<XschemPin> &pins, Block &block)
 {
     if (wires.empty()) {
         return;
@@ -974,6 +999,26 @@ void buildNetsFromWires(const std::vector<WireRec> &wires, Block &block)
         const PointKey root = uf.find({wire.x1, wire.y1});
         groups[root].push_back({wire.x1, wire.y1});
         groups[root].push_back({wire.x2, wire.y2});
+    }
+    for (const XschemPin &pin : pins) {
+        const PointKey at{pin.at.x, pin.at.y};
+        std::optional<PointKey> net;
+        for (const WireRec &wire : wires) {
+            if (!pointOnSegment(at, wire)) {
+                continue;
+            }
+            const PointKey root = uf.find({wire.x1, wire.y1});
+            if (net && !(*net == root)) {
+                std::ostringstream where;
+                writeCoord(where << '(', at.x);
+                writeCoord(where << ", ", at.y);
+                throw std::runtime_error("A device pin at " + where.str() + ") lies on wires of two nets");
+            }
+            net = root;
+        }
+        if (net) {
+            groups.at(*net).push_back(at);
+        }
     }
     int anonymous = 0;
     for (auto &entry : groups) {
@@ -1228,7 +1273,9 @@ void parseTextRecord(const std::string &raw, Block &block, std::uint32_t layerId
     Shape shape(textData);
     addProperty(shape.properties(), "rotate", std::to_string(rotate));
     addProperty(shape.properties(), "mirror", std::to_string(mirror));
-    addProperty(shape.properties(), "sizeY", std::to_string(sizeY));
+    std::ostringstream size = numberStream(); // std::to_string's "%f", in every locale
+    size << std::fixed << std::setprecision(6) << sizeY;
+    addProperty(shape.properties(), "sizeY", size.str());
     block.shapes().push_back(std::move(shape));
 }
 
@@ -1539,7 +1586,7 @@ void writeTextRecord(std::ostream &out, const Shape::TextData &text, const std::
     const int mirror = parseOptionalIntProperty(props, "mirror");
     auto qucsTextSize = [](const std::string &token) -> std::optional<double> {
         try {
-            const double value = std::stod(token);
+            const double value = stodC(token);
             if (value > 0.0 && value <= 2.0) {
                 return std::max(0.25, value * 0.7);
             }
@@ -1662,13 +1709,13 @@ void writeArcFromPath(std::ostream &out, const Shape::PathData &path, const std:
     arc.layerId = path.layerId;
     arc.width = path.width;
     if (const std::string *radius = findProperty(props, "arc.radius")) {
-        arc.radius = std::stod(*radius);
+        arc.radius = storedNumberC(*radius);
     }
     if (const std::string *start = findProperty(props, "arc.startAngle")) {
-        arc.startAngle = std::stod(*start);
+        arc.startAngle = storedNumberC(*start);
     }
     if (const std::string *end = findProperty(props, "arc.endAngle")) {
-        arc.endAngle = std::stod(*end);
+        arc.endAngle = storedNumberC(*end);
     }
     if (const std::string *cx = findProperty(props, "arc.centerX")) {
         arc.center.x = std::stoll(*cx);
@@ -1779,7 +1826,7 @@ std::optional<double> supplyVoltageFromBlock(const Block &block)
         if (logical == "Vdc" || inst.cellName() == "Vdc") {
             if (const std::string *value = findProperty(inst.properties(), "param.0"); value && !value->empty()) {
                 try {
-                    return std::stod(normalizeSpiceDeviceValue(*value));
+                    return stodC(normalizeSpiceDeviceValue(*value));
                 } catch (...) {
                     return std::nullopt;
                 }
@@ -1789,7 +1836,7 @@ std::optional<double> supplyVoltageFromBlock(const Block &block)
             if (const std::string *model = findProperty(inst.properties(), "param.1"); model && *model == "Vdc") {
                 if (const std::string *value = findProperty(inst.properties(), "param.2"); value && !value->empty()) {
                     try {
-                        return std::stod(normalizeSpiceDeviceValue(*value));
+                        return stodC(normalizeSpiceDeviceValue(*value));
                     } catch (...) {
                         return std::nullopt;
                     }
@@ -1816,7 +1863,7 @@ std::optional<double> parseGraphAttrDouble(const std::string &graphRecord, const
         return std::nullopt;
     }
     char *end = nullptr;
-    const double value = std::strtod(graphRecord.c_str() + pos + needle.size(), &end);
+    const double value = strtodC(graphRecord.c_str() + pos + needle.size(), &end);
     if (end == graphRecord.c_str() + pos + needle.size()) {
         return std::nullopt;
     }
@@ -1851,9 +1898,23 @@ std::optional<DiagramAxisLimits> parseRectDiagramAxes(const std::string &line)
     double xStep = 0.0;
     int yAuto = 0;
     double yStep = 0.0;
-    if (std::sscanf(cursor, "%d %lf %lf %lf %d %lf %lf %lf", &xAuto, &limits.xMin, &xStep, &limits.xMax, &yAuto,
-                    &limits.yMin, &yStep, &limits.yMax)
-        < 8) {
+    // sscanf("%d %lf %lf %lf %d %lf %lf %lf"), with the doubles read as in the C locale.
+    char *end = nullptr;
+    const auto advanced = [&]() {
+        if (end == cursor) return false;
+        cursor = end;
+        return true;
+    };
+    const auto integer = [&](int &value) {
+        value = static_cast<int>(std::strtol(cursor, &end, 10));
+        return advanced();
+    };
+    const auto real = [&](double &value) {
+        value = strtodC(cursor, &end);
+        return advanced();
+    };
+    if (!(integer(xAuto) && real(limits.xMin) && real(xStep) && real(limits.xMax) && integer(yAuto) && real(limits.yMin) &&
+          real(yStep) && real(limits.yMax))) {
         return std::nullopt;
     }
     limits.yManual = yAuto == 0;
@@ -1900,7 +1961,7 @@ std::string formatRectDiagramOpening(int x, int bottomY, int w, int h, const Dia
     const double xStep = limits.xMax > 0.0 ? limits.xMax / 4.0 : 0.5e-6;
     const double ySpan = limits.yMax - limits.yMin;
     const double yStep = ySpan > 0.0 ? ySpan / 10.0 : 0.1;
-    std::ostringstream rect;
+    std::ostringstream rect = numberStream();
     rect << std::setprecision(12);
     rect << "<Rect " << x << ' ' << bottomY << ' ' << w << ' ' << h << " 3 #c0c0c0 1 00 1 " << limits.xMin << ' '
          << xStep << ' ' << limits.xMax << ' ' << (limits.yManual ? 0 : 1) << ' ' << limits.yMin << ' ' << yStep
@@ -2111,7 +2172,7 @@ std::optional<std::string> buildGraphRecordFromQucsDiagram(const Block &block, c
             }
             nodeList << waves[i];
         }
-        std::ostringstream graph;
+        std::ostringstream graph = numberStream();
         graph << std::setprecision(12);
         graph << "B 2 " << gx1 << ' ' << gy1 << ' ' << gx2 << ' ' << gy2 << " {flags=graph";
         if (smith) {
@@ -2134,7 +2195,7 @@ std::optional<std::string> buildGraphRecordFromQucsDiagram(const Block &block, c
         return std::nullopt;
     }
 
-    std::ostringstream graph;
+    std::ostringstream graph = numberStream();
     graph << "B 2 " << gx1 << ' ' << gy1 << ' ' << gx2 << ' ' << gy2 << " {flags=graph y1=" << limits.yMin
           << " y2=" << limits.yMax
           << " ypos1=0 ypos2=2 divy=5 subdivy=1 unity=1 x1=0 x2=" << *tstopSec
@@ -2159,7 +2220,7 @@ std::optional<std::string> buildTransientGraphRecord(const Block &block, double 
     const int gx2 = gx1 + 800;
     const int gy1 = gy2 - 400;
 
-    std::ostringstream graph;
+    std::ostringstream graph = numberStream();
     graph << "B 2 " << gx1 << ' ' << gy1 << ' ' << gx2 << ' ' << gy2 << " {flags=graph y1=" << limits.yMin
           << " y2=" << limits.yMax
           << " ypos1=0 ypos2=2 divy=5 subdivy=1 unity=1 x1=0 x2=" << *tstopSec
@@ -2412,7 +2473,7 @@ std::vector<std::string> graphRecordToDiagramLines(const std::string &graphRecor
         vout = "vout";
     }
 
-    std::ostringstream rect;
+    std::ostringstream rect = numberStream();
     rect << formatRectDiagramOpening(x, bottomY, w, h, axisLimitsFromGraphRecord(graphRecord, block)) << '\n';
     // Match AbstractSpiceKernel::normalizeVarsNames transient prefix used in .dat.ngspice.
     rect << "\t<\"ngspice/tran.v(" << vout << ")\" #0000ff 0 3 0 0 0 0>\n";
@@ -2544,8 +2605,152 @@ std::vector<std::string> readRecords(const std::string &path, std::vector<std::s
     return readRecordsFromText(buffer.str(), errors);
 }
 
+Record parseRecord(const std::string &raw)
+{
+    Record r;
+    std::size_t pos = 0;
+    while (pos < raw.size() && std::isspace(static_cast<unsigned char>(raw[pos]))) {
+        ++pos;
+    }
+    if (pos == raw.size()) {
+        throw std::runtime_error("Empty Xschem record");
+    }
+    r.kind = raw[pos++];
+    const auto braced = [&]() {
+        std::string token;
+        if (!extractBracedToken(raw, pos, token)) {
+            throw std::runtime_error(std::string("Unterminated string in Xschem ") + r.kind +
+                                     " record: an unescaped { in it is never closed (Xschem ends the string at the first unescaped })");
+        }
+        return token.substr(1, token.size() - 2);
+    };
+    const auto number = [&]() {
+        double value = 0;
+        if (!readDoubleToken(raw, pos, value)) {
+            throw std::runtime_error(std::string("Missing number in Xschem ") + r.kind + " record");
+        }
+        return value;
+    };
+    const auto integer = [&]() {
+        int value = 0;
+        if (!readIntToken(raw, pos, value)) {
+            throw std::runtime_error(std::string("Missing integer in Xschem ") + r.kind + " record");
+        }
+        return value;
+    };
+    if (std::string("vGKVSEF").find(r.kind) != std::string::npos) {
+        r.attributes = braced();
+        return r;
+    }
+    int count = 0;
+    switch (r.kind) {
+    case 'C': case 'T': r.text = braced(); count = 2; break;
+    case 'N': count = 4; break;
+    case 'L': case 'B': r.layer = integer(); count = 4; break;
+    case 'A': r.layer = integer(); count = 5; break;
+    case 'P':
+        r.layer = integer();
+        count = integer();
+        if (count < 2 || count > 1000000) {
+            throw std::runtime_error("Invalid Xschem polygon size");
+        }
+        count *= 2;
+        break;
+    default: throw std::runtime_error(std::string("Unsupported Xschem record ") + r.kind);
+    }
+    for (int i = 0; i < count; ++i) {
+        r.values.push_back(number());
+    }
+    if (r.kind == 'C' || r.kind == 'T') {
+        r.rotation = integer();
+        r.flip = integer();
+    }
+    if (r.kind == 'T') {
+        r.values.push_back(number());
+        r.values.push_back(number());
+    }
+    r.attributes = braced();
+    return r;
+}
+
+std::string decodeString(const std::string &value)
+{
+    std::string out;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\\' && i + 1 < value.size()) {
+            ++i;
+        }
+        out += value[i];
+    }
+    return out;
+}
+
+std::vector<Property> parseAttributes(const std::string &encoded)
+{
+    std::vector<Property> props;
+    parseAttrBlock('{' + encoded + '}', props);
+    return props;
+}
+
+std::vector<XschemPin> instancePins(const std::vector<std::string> &records, XschemSymbols &symbols,
+                                    double dbuPerEditorUnit)
+{
+    bool oldFormat = true; // a file without file_version is 1.0 (read_xschem_file)
+    std::vector<Record> components;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const std::string &raw = records[i];
+        if (raw.empty()) {
+            continue;
+        }
+        if (raw[0] == '[') { // a symbol embedded after its instance
+            std::vector<std::string> body;
+            for (++i; i < records.size() && records[i].rfind(']', 0) != 0; ++i) {
+                body.push_back(records[i]);
+            }
+            if (i == records.size()) {
+                throw std::runtime_error("Embedded Xschem symbol without closing ]");
+            }
+            if (!components.empty()) { // Xschem skips a block with no instance before it
+                symbols.addEmbedded(components.back().text, body, oldFormat);
+            }
+            continue;
+        }
+        if (raw[0] == 'v') {
+            const auto props = parseAttributes(parseRecord(raw).attributes);
+            const std::string *version = findProperty(props, "file_version");
+            oldFormat = !version || version->empty() || *version == "1.0";
+        } else if (raw[0] == 'C') {
+            Record r = parseRecord(raw);
+            r.text = decodeString(r.text);
+            components.push_back(std::move(r));
+        }
+    }
+    std::vector<XschemPin> pins;
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        const Record &c = components[i];
+        const std::vector<Property> props = parseAttributes(c.attributes);
+        const std::string *nameProperty = findProperty(props, "name");
+        const std::string name = nameProperty ? *nameProperty : std::string();
+        const XschemSymbol *symbol = nullptr;
+        try {
+            symbol = symbols.find(c.text, oldFormat);
+        } catch (const std::exception &e) {
+            throw std::runtime_error("Instance " + name + " (symbol " + c.text + "): " + e.what());
+        }
+        if (!symbol) {
+            throw std::runtime_error("Instance " + name + ": symbol " + c.text + " not found (" +
+                                     symbols.searchDescription() + ")");
+        }
+        for (const auto &pin : symbol->pins) {
+            const auto [x, y] = placeSymbolPoint(pin.x, pin.y, c.values[0], c.values[1], c.rotation, c.flip);
+            pins.push_back({Point{editorUnitsToDbu(x, dbuPerEditorUnit), editorUnitsToDbu(y, dbuPerEditorUnit)}, i});
+        }
+    }
+    return pins;
+}
+
 void importRecords(const std::vector<std::string> &records, Cell &cell, CellContent &content,
-                   std::vector<std::string> &warnings)
+                   std::vector<std::string> &warnings, const std::vector<XschemPin> &pins)
 {
     Block &block = content.block();
     block.instances().clear();
@@ -2623,7 +2828,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
             break;
         }
     }
-    buildNetsFromWires(wires, block);
+    buildNetsFromWires(wires, pins, block);
     block.recomputeBBox();
     if (content.dbuPerEditorUnit() <= 0.0) {
         content.setDbuPerEditorUnit(g_dbuPerEditorUnit);
@@ -2632,8 +2837,9 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
     syncDualToolGraphProperties(block, content, GraphSyncDirection::FromXschemGraph);
 }
 
-void exportRecords(std::ostream &out, const Cell &cell, const CellContent &content)
+void exportRecords(std::ostream &target, const Cell &cell, const CellContent &content)
 {
+    std::ostringstream out = numberStream(); // `target` may write numbers in the process's locale
     CellContent working = content;
     const bool fromQucs = working.sourceInfo().format() == "qucs" || working.sourceInfo().format() == "qucs_s"
         || blockLooksQucsNative(working.block());
@@ -2848,6 +3054,7 @@ void exportRecords(std::ostream &out, const Cell &cell, const CellContent &conte
             out << '\n';
         }
     }
+    target << out.str();
 }
 
 } // namespace room::xschem

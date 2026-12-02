@@ -7,6 +7,7 @@
 
 
 #include <string>
+#include <utility>
 
 
 
@@ -31,6 +32,20 @@ std::string extensionForViewType(ViewType viewType);
 Orient orientFromXschem(int rotate, int mirror);
 
 void xschemFromOrient(Orient orient, int &rotate, int &mirror);
+
+// Where Xschem puts a symbol point (x, y) of an instance at (x0, y0) with `rotate` quarter turns
+// and `mirror` (its ROTATION macro: mirror negates x first, then the turns apply).
+std::pair<double, double> placeSymbolPoint(double x, double y, double x0, double y0, int rotate, int mirror);
+
+// Numbers in Xschem files use '.' in every locale, but strtod follows the process locale (Qt apps
+// set the user's, where "1.5" reads as 1). strtod as in the C locale, whatever the process set.
+double strtodC(const char *text, char **end);
+// std::stod as in the C locale: skips leading space and reads the longest number; throws
+// std::invalid_argument when there is none and std::out_of_range when it does not fit.
+double stodC(const std::string &text);
+// A number ROOM stored as text, read whole in the C locale; throws std::invalid_argument naming
+// the text when any of it is left over (e.g. "12,5" written in a comma locale).
+double storedNumberC(const std::string &text);
 
 
 

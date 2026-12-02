@@ -15,13 +15,26 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iomanip>
+#include <locale>
 #include <map>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 #include <vector>
 
 namespace room {
 namespace {
+
+// Writes `value` as std::to_string does (printf "%f", six decimals) but with a '.' in every
+// locale; std::to_string follows the process locale.
+std::string sixDecimals(double value)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(6) << value;
+    return out.str();
+}
 
 schema::Orient toSchemaOrient(Orient o)
 {
@@ -721,9 +734,9 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
             props.push_back({"geometry", "arc"});
             props.push_back({"arc.centerX", std::to_string(arc.center.x)});
             props.push_back({"arc.centerY", std::to_string(arc.center.y)});
-            props.push_back({"arc.radius", std::to_string(arc.radius)});
-            props.push_back({"arc.startAngle", std::to_string(arc.startAngle)});
-            props.push_back({"arc.endAngle", std::to_string(arc.endAngle)});
+            props.push_back({"arc.radius", sixDecimals(arc.radius)});
+            props.push_back({"arc.startAngle", sixDecimals(arc.startAngle)});
+            props.push_back({"arc.endAngle", sixDecimals(arc.endAngle)});
             PendingPath pending;
             pending.width = arc.width;
             pending.points = std::move(points);
