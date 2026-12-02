@@ -7,6 +7,7 @@
 
 
 #include <string>
+#include <utility>
 
 
 
@@ -31,6 +32,10 @@ std::string extensionForViewType(ViewType viewType);
 Orient orientFromXschem(int rotate, int mirror);
 
 void xschemFromOrient(Orient orient, int &rotate, int &mirror);
+
+// Where Xschem puts a symbol point (x, y) of an instance at (x0, y0) with `rotate` quarter turns
+// and `mirror` (its ROTATION macro: mirror negates x first, then the turns apply).
+std::pair<double, double> placeSymbolPoint(double x, double y, double x0, double y0, int rotate, int mirror);
 
 
 

@@ -12,6 +12,7 @@
 #include "pulse_params.h"
 #include "shape.h"
 #include "xschem_format.h"
+#include "xschem_symbols.h"
 
 #include "block.h"
 #include "em_model_netlist.h"
@@ -956,7 +957,21 @@ std::uint32_t shapeLayerId(const Shape &shape)
     return 0;
 }
 
-void buildNetsFromWires(const std::vector<WireRec> &wires, Block &block)
+// Xschem's touch rule: a point on the segment, ends included.
+bool pointOnSegment(const PointKey &p, const WireRec &wire)
+{
+    if (p.x < std::min(wire.x1, wire.x2) || p.x > std::max(wire.x1, wire.x2) || p.y < std::min(wire.y1, wire.y2) ||
+        p.y > std::max(wire.y1, wire.y2)) {
+        return false;
+    }
+    const long double dx = static_cast<long double>(wire.x2) - wire.x1;
+    const long double dy = static_cast<long double>(wire.y2) - wire.y1;
+    return (static_cast<long double>(p.x) - wire.x1) * dy == (static_cast<long double>(p.y) - wire.y1) * dx;
+}
+
+// Nets from wires joined at shared endpoints. A pin on a wire is a term of that wire's net; a pin
+// on wires of two nets is refused, since the converter cannot tell which one Xschem connects.
+void buildNetsFromWires(const std::vector<WireRec> &wires, const std::vector<XschemPin> &pins, Block &block)
 {
     if (wires.empty()) {
         return;
@@ -974,6 +989,26 @@ void buildNetsFromWires(const std::vector<WireRec> &wires, Block &block)
         const PointKey root = uf.find({wire.x1, wire.y1});
         groups[root].push_back({wire.x1, wire.y1});
         groups[root].push_back({wire.x2, wire.y2});
+    }
+    for (const XschemPin &pin : pins) {
+        const PointKey at{pin.at.x, pin.at.y};
+        std::optional<PointKey> net;
+        for (const WireRec &wire : wires) {
+            if (!pointOnSegment(at, wire)) {
+                continue;
+            }
+            const PointKey root = uf.find({wire.x1, wire.y1});
+            if (net && !(*net == root)) {
+                std::ostringstream where;
+                writeCoord(where << '(', at.x);
+                writeCoord(where << ", ", at.y);
+                throw std::runtime_error("A device pin at " + where.str() + ") lies on wires of two nets");
+            }
+            net = root;
+        }
+        if (net) {
+            groups.at(*net).push_back(at);
+        }
     }
     int anonymous = 0;
     for (auto &entry : groups) {
@@ -2526,8 +2561,151 @@ std::vector<std::string> readRecords(const std::string &path, std::vector<std::s
     return readRecordsFromText(buffer.str(), errors);
 }
 
+Record parseRecord(const std::string &raw)
+{
+    Record r;
+    std::size_t pos = 0;
+    while (pos < raw.size() && std::isspace(static_cast<unsigned char>(raw[pos]))) {
+        ++pos;
+    }
+    if (pos == raw.size()) {
+        throw std::runtime_error("Empty Xschem record");
+    }
+    r.kind = raw[pos++];
+    const auto braced = [&]() {
+        std::string token;
+        if (!extractBracedToken(raw, pos, token)) {
+            throw std::runtime_error(std::string("Unterminated string in Xschem ") + r.kind +
+                                     " record: an unescaped { in it is never closed (Xschem ends the string at the first unescaped })");
+        }
+        return token.substr(1, token.size() - 2);
+    };
+    const auto number = [&]() {
+        double value = 0;
+        if (!readDoubleToken(raw, pos, value)) {
+            throw std::runtime_error(std::string("Missing number in Xschem ") + r.kind + " record");
+        }
+        return value;
+    };
+    const auto integer = [&]() {
+        int value = 0;
+        if (!readIntToken(raw, pos, value)) {
+            throw std::runtime_error(std::string("Missing integer in Xschem ") + r.kind + " record");
+        }
+        return value;
+    };
+    if (std::string("vGKVSEF").find(r.kind) != std::string::npos) {
+        r.attributes = braced();
+        return r;
+    }
+    int count = 0;
+    switch (r.kind) {
+    case 'C': case 'T': r.text = braced(); count = 2; break;
+    case 'N': count = 4; break;
+    case 'L': case 'B': r.layer = integer(); count = 4; break;
+    case 'A': r.layer = integer(); count = 5; break;
+    case 'P':
+        r.layer = integer();
+        count = integer();
+        if (count < 2 || count > 1000000) {
+            throw std::runtime_error("Invalid Xschem polygon size");
+        }
+        count *= 2;
+        break;
+    default: throw std::runtime_error(std::string("Unsupported Xschem record ") + r.kind);
+    }
+    for (int i = 0; i < count; ++i) {
+        r.values.push_back(number());
+    }
+    if (r.kind == 'C' || r.kind == 'T') {
+        r.rotation = integer();
+        r.flip = integer();
+    }
+    if (r.kind == 'T') {
+        r.values.push_back(number());
+        r.values.push_back(number());
+    }
+    r.attributes = braced();
+    return r;
+}
+
+std::string decodeString(const std::string &value)
+{
+    std::string out;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\\' && i + 1 < value.size()) {
+            ++i;
+        }
+        out += value[i];
+    }
+    return out;
+}
+
+std::vector<Property> parseAttributes(const std::string &encoded)
+{
+    std::vector<Property> props;
+    parseAttrBlock('{' + encoded + '}', props);
+    return props;
+}
+
+std::vector<XschemPin> instancePins(const std::vector<std::string> &records, XschemSymbols &symbols,
+                                    double dbuPerEditorUnit)
+{
+    bool oldFormat = true; // a file without file_version is 1.0 (read_xschem_file)
+    std::vector<Record> components;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const std::string &raw = records[i];
+        if (raw.empty()) {
+            continue;
+        }
+        if (raw[0] == '[') { // a symbol embedded after its instance
+            std::vector<std::string> body;
+            for (++i; i < records.size() && records[i].rfind(']', 0) != 0; ++i) {
+                body.push_back(records[i]);
+            }
+            if (i == records.size()) {
+                throw std::runtime_error("Embedded Xschem symbol without closing ]");
+            }
+            if (!components.empty()) { // Xschem skips a block with no instance before it
+                symbols.addEmbedded(components.back().text, body, oldFormat);
+            }
+            continue;
+        }
+        if (raw[0] == 'v') {
+            const auto props = parseAttributes(parseRecord(raw).attributes);
+            const std::string *version = findProperty(props, "file_version");
+            oldFormat = !version || version->empty() || *version == "1.0";
+        } else if (raw[0] == 'C') {
+            Record r = parseRecord(raw);
+            r.text = decodeString(r.text);
+            components.push_back(std::move(r));
+        }
+    }
+    std::vector<XschemPin> pins;
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        const Record &c = components[i];
+        const std::string *nameProperty = findProperty(parseAttributes(c.attributes), "name");
+        const std::string name = nameProperty ? *nameProperty : std::string();
+        const XschemSymbol *symbol = nullptr;
+        try {
+            symbol = symbols.find(c.text, oldFormat);
+        } catch (const std::exception &e) {
+            throw std::runtime_error("Instance " + name + " (symbol " + c.text + "): " + e.what());
+        }
+        if (!symbol) {
+            throw std::runtime_error("Instance " + name + ": symbol " + c.text + " not found (" +
+                                     symbols.searchDescription() + ")");
+        }
+        for (const auto &pin : symbol->pins) {
+            const auto [x, y] = placeSymbolPoint(pin.x, pin.y, c.values[0], c.values[1], c.rotation, c.flip);
+            pins.push_back({Point{editorUnitsToDbu(x, dbuPerEditorUnit), editorUnitsToDbu(y, dbuPerEditorUnit)}, i});
+        }
+    }
+    return pins;
+}
+
 void importRecords(const std::vector<std::string> &records, Cell &cell, CellContent &content,
-                   std::vector<std::string> &warnings)
+                   std::vector<std::string> &warnings, const std::vector<XschemPin> &pins)
 {
     Block &block = content.block();
     block.instances().clear();
@@ -2605,7 +2783,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
             break;
         }
     }
-    buildNetsFromWires(wires, block);
+    buildNetsFromWires(wires, pins, block);
     block.recomputeBBox();
     if (content.dbuPerEditorUnit() <= 0.0) {
         content.setDbuPerEditorUnit(g_dbuPerEditorUnit);
