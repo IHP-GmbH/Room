@@ -94,6 +94,7 @@ set(ROOM_SOURCES
     src/lib.cpp
     src/lib_index.cpp
     src/database.cpp
+    src/safe_save.cpp
     src/file_summary.cpp
     src/mapped_file.cpp
     src/room_paths.cpp

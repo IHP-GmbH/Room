@@ -2,9 +2,10 @@
 
 #include "room_paths.h"
 
+#include <kj/io.h>
+
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -990,20 +991,9 @@ void readBlock(const JsonValue &blockObj, Block &block)
     block.recomputeBBox();
 }
 
-std::string readFile(const std::string &path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("Cannot open file: " + path);
-    }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
 } // namespace
 
-RoomJsonIo::Result RoomJsonIo::exportToFile(const Database &db,
+RoomJsonIo::Result RoomJsonIo::exportToFile(Database &db,
                                             const std::string &cellName,
                                             ViewType view,
                                             const std::string &jsonPath)
@@ -1025,12 +1015,7 @@ RoomJsonIo::Result RoomJsonIo::exportToFile(const Database &db,
         return result;
     }
 
-    std::ofstream out(jsonPath, std::ios::binary);
-    if (!out) {
-        result.message = "Cannot write: " + jsonPath;
-        return result;
-    }
-
+    std::ostringstream out;
     JsonWriter w(out);
     w.beginObject();
     w.key("format");
@@ -1057,8 +1042,11 @@ RoomJsonIo::Result RoomJsonIo::exportToFile(const Database &db,
     w.endObject();
     out << '\n';
 
-    if (!out) {
-        result.message = "Write failed: " + jsonPath;
+    try {
+        const std::string json = out.str();
+        db.saveTrackedFile(jsonPath, [&](kj::OutputStream &file) { file.write(json.data(), json.size()); });
+    } catch (const std::exception &ex) {
+        result.message = ex.what();
         return result;
     }
     result.ok = true;
@@ -1070,7 +1058,9 @@ RoomJsonIo::Result RoomJsonIo::importFromFile(const std::string &jsonPath, Datab
 {
     Result result;
     try {
-        const std::string text = readFile(jsonPath);
+        Database db;
+        const std::vector<std::uint8_t> bytes = db.readTrackedFile(jsonPath);
+        const std::string text(bytes.begin(), bytes.end());
         JsonParser parser(text);
         const JsonValue root = parser.parse();
         if (!root.isObject()) {
@@ -1099,7 +1089,6 @@ RoomJsonIo::Result RoomJsonIo::importFromFile(const std::string &jsonPath, Datab
             return result;
         }
 
-        Database db;
         db.setGenerator(root.get("generator") ? root.get("generator")->asString("room_json_io") : "room_json_io");
         db.setTechnology(root.get("technology") ? root.get("technology")->asString() : std::string());
         db.lib().setName(root.get("lib") ? root.get("lib")->asString("default") : "default");
@@ -1273,21 +1262,7 @@ RoomJsonIo::Result RoomJsonIo::convertInPlaceToJson(const std::string &roomPath,
             result.message = roomPath;
             return result;
         }
-        const std::string tmp = roomPath + ".json.tmp";
-        result = roomFileToJson(roomPath, tmp, cellName);
-        if (!result.ok) {
-            std::remove(tmp.c_str());
-            return result;
-        }
-        std::remove(roomPath.c_str());
-        if (std::rename(tmp.c_str(), roomPath.c_str()) != 0) {
-            result.ok = false;
-            result.message = "Failed to replace " + roomPath + " with JSON";
-            return result;
-        }
-        result.ok = true;
-        result.message = roomPath;
-        return result;
+        return roomFileToJson(roomPath, roomPath, cellName);
     } catch (const std::exception &ex) {
         result.ok = false;
         result.message = ex.what();
@@ -1315,14 +1290,7 @@ RoomJsonIo::Result RoomJsonIo::convertInPlaceToBinary(const std::string &roomPat
             result.message = "JSON view is not schematic/symbol";
             return result;
         }
-        const std::string tmp = roomPath + ".bin.tmp";
-        db.saveToFile(tmp, view);
-        std::remove(roomPath.c_str());
-        if (std::rename(tmp.c_str(), roomPath.c_str()) != 0) {
-            result.ok = false;
-            result.message = "Failed to replace " + roomPath + " with binary ROOM";
-            return result;
-        }
+        db.saveToFile(roomPath, view);
         result.ok = true;
         result.message = roomPath;
         return result;

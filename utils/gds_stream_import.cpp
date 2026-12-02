@@ -2,6 +2,7 @@
 
 #include "enums.h"
 #include "room_file_io.h"
+#include "safe_save.h"
 #include "varint_codec.h"
 
 #include <compact.capnp.h>
@@ -11,7 +12,6 @@
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <kj/io.h>
-#include <kj/std/iostream.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1180,12 +1180,7 @@ void writeRoom(const std::string &roomPath, const std::string &libName, LibAcc &
     index.initTopCells(0);
     index.initEntries(0);
 
-    std::ofstream out(roomPath, std::ios::binary);
-    if (!out) {
-        throw std::runtime_error("Cannot open file for writing: " + roomPath);
-    }
-    kj::std::StdOutputStream kjOut(out);
-    capnp::writeMessage(kjOut, message);
+    safeSave(roomPath, [&](kj::OutputStream &out) { capnp::writeMessage(out, message); });
 }
 
 bool readAll(const std::string &path, std::vector<char> &buffer, std::string &error)

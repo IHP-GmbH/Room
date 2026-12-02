@@ -8,6 +8,10 @@ if(ROOM_BUILD_TESTS)
     set(_sg13g2_gds "${CMAKE_SOURCE_DIR}/examples/gds_to_room/data/sg13g2_stdcell.gds")
     set(_ctest_out "${CMAKE_BINARY_DIR}/tests")
 
+    add_executable(safe_save_test tests/safe_save.cpp)
+    target_link_libraries(safe_save_test PRIVATE room_utils)
+    add_test(NAME safe_save COMMAND safe_save_test "${_ctest_out}/safe_save" "${_sample_gds}")
+
     add_executable(gds_room_roundtrip tests/gds_room_roundtrip.cpp)
     target_link_libraries(gds_room_roundtrip PRIVATE room_utils)
 

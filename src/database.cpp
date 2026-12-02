@@ -5,10 +5,8 @@
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <kj/io.h>
-#include <kj/std/iostream.h>
 
 #include <algorithm>
-#include <fstream>
 #include <stdexcept>
 #include <vector>
 
@@ -37,27 +35,45 @@ void Database::saveToFile(const std::string &path, ViewType fileView, SaveOption
     capnp::MallocMessageBuilder message;
     writeDatabase(message.initRoot<schema::Database>(), *this, options);
 
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        throw std::runtime_error("Cannot open file for writing: " + path);
-    }
-
-    if (options.compressFile) {
-        const std::vector<std::uint8_t> framed = compressRoomMessage(message, options.compressLevel);
-        if (!out.write(reinterpret_cast<const char *>(framed.data()),
-                       static_cast<std::streamsize>(framed.size()))) {
-            throw std::runtime_error("Failed to write compressed ROOM file: " + path);
+    const auto write = [&](kj::OutputStream &out) {
+        if (options.compressFile) {
+            const std::vector<std::uint8_t> framed = compressRoomMessage(message, options.compressLevel);
+            out.write(framed.data(), framed.size());
+        } else {
+            capnp::writeMessage(out, message);
         }
-        return;
-    }
+    };
+    saveTrackedFile(path, write);
+}
 
-    kj::std::StdOutputStream kjOut(out);
-    capnp::writeMessage(kjOut, message);
+void Database::saveTrackedFile(const std::string &path, const std::function<void(kj::OutputStream &)> &write)
+{
+    const std::filesystem::path file = savedFile(path);
+    const bool sameFile = m_origin && m_origin->file == file;
+    try {
+        m_origin = Origin{file, safeSave(path, write, sameFile ? std::optional(m_origin->revision) : std::nullopt)};
+    } catch (const SavedWithError &e) {
+        // The file holds this Database's content. Without its revision the next save cannot be checked.
+        m_origin = e.revision ? std::optional(Origin{file, *e.revision}) : std::nullopt;
+        throw;
+    }
+}
+
+std::vector<std::uint8_t> Database::readTrackedFile(const std::string &path)
+{
+    FileRevision revision;
+    std::vector<std::uint8_t> bytes = readFile(path, revision);
+    m_origin = Origin{savedFile(path), revision};
+    return bytes;
 }
 
 Database Database::loadFromFile(const std::string &path)
 {
-    const std::vector<std::uint8_t> buffer = readRoomFileBytes(path);
+    FileRevision revision;
+    std::vector<std::uint8_t> buffer = readFile(path, revision);
+    if (isRoomZPayload(buffer.data(), buffer.size()) || isRoomZstdPayload(buffer.data(), buffer.size())) {
+        buffer = decodeRoomFileBytes(buffer.data(), buffer.size());
+    }
     if (buffer.size() < sizeof(capnp::word) || buffer.size() % sizeof(capnp::word) != 0) {
         throw std::runtime_error("ROOM file too small: " + path);
     }
@@ -71,7 +87,9 @@ Database Database::loadFromFile(const std::string &path)
         kj::arrayPtr(reinterpret_cast<const capnp::word *>(buffer.data()),
                      buffer.size() / sizeof(capnp::word)),
         readerOptions);
-    return readDatabase(reader.getRoot<schema::Database>());
+    Database db = readDatabase(reader.getRoot<schema::Database>());
+    db.m_origin = Origin{savedFile(path), revision};
+    return db;
 }
 
 } // namespace room
