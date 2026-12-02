@@ -12,6 +12,7 @@
 
 
 
+#include <cstdint>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -27,12 +28,14 @@ std::vector<std::string> readRecords(const std::string &path, std::vector<std::s
 std::vector<std::string> readRecordsFromText(const std::string &text, std::vector<std::string> &errors);
 
 // One Xschem record split into its fields: coordinates in Xschem units, the symbol reference (C)
-// or text (T) and the attributes still escaped and without their braces.
+// or text (T) and the attributes still escaped and without their braces. `id` is the ROOM shape or
+// instance the record came from (collectRecords); 0 for header and synthesized records.
 struct Record {
     char kind = 0;
     int layer = 0, rotation = 0, flip = 0;
     std::vector<double> values;
     std::string text, attributes;
+    std::uint64_t id = 0;
 };
 // Throws on a record that is not complete.
 Record parseRecord(const std::string &record);
@@ -58,6 +61,12 @@ struct XschemNets {
     std::vector<std::string> wires; // per N record: its net; empty when the netlister skips it (spice_ignore)
     std::vector<Pin> pins;          // instance pins that touch a wire or another instance's pin
 };
+// Whether a net name is made up ("#net3", as Xschem's netlister and the native editor name nets
+// without a label) rather than a label name: only made-up names may meet a labelled net at a pin
+// without a short, and they join only connected points. Xschem's rule: any other name, also N$1
+// or net3, is a label.
+bool generatedNetName(const std::string &name);
+
 XschemNets schematicNets(const std::vector<std::string> &records, XschemSymbols &symbols, double dbuPerEditorUnit);
 
 // A point of a net and the name a netlister gave it. `part` tells apart connected parts that carry
@@ -68,8 +77,7 @@ struct NamedPoint {
     std::size_t part = 0;
 };
 // The nets of named points, as Xschem's netlister joins them: all points of one label name are one
-// net (also on wires that do not touch); a made-up name (starting with '#', as Xschem's) joins only
-// points of one part.
+// net (also on wires that do not touch); a made-up name (generatedNetName) joins only points of one part.
 // Nets in order of their first point, each point once per net, terms named like their net.
 std::vector<Net> netsByName(const std::vector<NamedPoint> &points);
 
@@ -81,6 +89,18 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
                    std::vector<std::string> &warnings, const XschemNets *nets = nullptr);
 
 void exportRecords(std::ostream &out, const Cell &cell, const CellContent &content);
+
+// The records a native Xschem editor shows for `content`, each with the id of its shape or
+// instance. They are exportRecords' records, except that a view from Xschem (source format
+// "xschem") skips the Qucs conversions: no primitive canonicalization, no label propagation,
+// and instances keep their stored attributes (without the importer's core.primitive and
+// editor.* / xschem.native.* fields). Both honour the exact Xschem fields a native save stores
+// as xschem.native.* properties.
+std::vector<Record> collectRecords(const Cell &cell, const CellContent &content);
+// Shortest text that reads back as the same double.
+std::string exactNumber(double value);
+// One record as an Xschem file line, without the newline; numbers as exactNumber writes them.
+std::string formatRecord(const Record &record);
 
 // Normalize instances written by Qucs ROOM save so Xschem can resolve symbols.
 void annotateInstanceForStorage(Instance &inst);

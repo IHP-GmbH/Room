@@ -1747,6 +1747,29 @@ void visitCompactShapes(schema::CompactBlock::Reader reader, const std::function
     }
 }
 
+void setCompactShapeIds(schema::CompactBlock::Builder builder, const std::vector<std::uint64_t> &ids)
+{
+    std::size_t offset = 0;
+    for (auto layer : builder.getLayerShapes()) {
+        std::size_t count = 0;
+        readLayerBucket(layer.asReader(), [&](Shape) { ++count; });
+        if (offset + count > ids.size()) {
+            throw std::runtime_error("Compact block has more shapes than ids given");
+        }
+        const std::vector<std::int64_t> layerIds(ids.begin() + offset, ids.begin() + offset + count);
+        offset += count;
+        if (std::none_of(layerIds.begin(), layerIds.end(), [](std::int64_t id) { return id != 0; })) {
+            layer.disownShapeIdsPacked();
+            continue;
+        }
+        const std::vector<std::uint8_t> packed = encodeDeltaPacked(layerIds);
+        layer.setShapeIdsPacked(capnp::Data::Reader(packed.data(), packed.size()));
+    }
+    if (offset != ids.size()) {
+        throw std::runtime_error("Compact block has fewer shapes than ids given");
+    }
+}
+
 bool compactBlockHasGeometry(schema::CompactBlock::Reader reader)
 {
     if (reader.getLayerShapes().size() > 0) {

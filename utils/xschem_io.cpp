@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -1212,8 +1213,6 @@ private:
                                  ": a short Xschem also reports; rename a label or move a wire or pin");
     }
 
-    static bool unnamedNet(const std::string &name) { return name[0] == '#'; }
-
     std::string unnamed()
     {
         do ++counter_; while (used_.count("net" + std::to_string(counter_)));
@@ -1272,7 +1271,7 @@ private:
             if (!inst_[n].node[q].empty()) {
                 // A pin where wires cross keeps the net that named it first (a label's before a made-up
                 // one), as in Xschem; only two label names meeting there is a short we refuse.
-                if (inst_[n].node[q] != name && !unnamedNet(inst_[n].node[q]) && !unnamedNet(name))
+                if (inst_[n].node[q] != name && !generatedNetName(inst_[n].node[q]) && !generatedNetName(name))
                     refuseShort(inst_[n].node[q], name, inst_[n].at[q]);
                 continue;
             }
@@ -1450,7 +1449,10 @@ void annotatePrimitiveReference(Instance &inst)
     addProperty(inst.properties(), "core.primitive", resolved.logicalRef);
 }
 
-void parseComponentRecord(const std::string &raw, Block &block, std::vector<std::string> &warnings)
+// `asXschem` (read with Xschem's symbols): the instance keeps the reference Xschem loads (see
+// loadedReference) and exactly its attributes, without Qucs primitive annotation.
+void parseComponentRecord(const std::string &raw, Block &block, std::vector<std::string> &warnings, bool asXschem,
+                          bool oldFormat)
 {
     if (raw.size() < 2 || raw[0] != 'C') {
         warnings.push_back("Skipping malformed component record");
@@ -1464,6 +1466,9 @@ void parseComponentRecord(const std::string &raw, Block &block, std::vector<std:
     }
     if (symbol.size() >= 2) {
         symbol = symbol.substr(1, symbol.size() - 2);
+    }
+    if (asXschem) {
+        symbol = loadedReference(symbol, oldFormat);
     }
     std::int64_t x = 0;
     std::int64_t y = 0;
@@ -1483,7 +1488,9 @@ void parseComponentRecord(const std::string &raw, Block &block, std::vector<std:
     if (extractBracedToken(raw, pos, attrs)) {
         parseAttrBlock(attrs, inst.properties());
     }
-    annotatePrimitiveReference(inst);
+    if (!asXschem) {
+        annotatePrimitiveReference(inst);
+    }
     block.instances().push_back(std::move(inst));
 }
 
@@ -2044,6 +2051,108 @@ void writeComponentRecord(std::ostream &out, const Instance &inst)
     out << ' ';
     writeCoord(out, inst.transform().y);
     out << ' ' << rotate << ' ' << mirror << ' ' << formatAttrBlock(inst.properties()) << '\n';
+}
+
+// Native fields are a group: a missing companion is corrupt input, not a default.
+const std::string &requiredNativeProperty(const std::vector<Property> &props, const char *name)
+{
+    const std::string *value = findProperty(props, name);
+    if (value == nullptr) {
+        throw std::runtime_error(std::string("Incomplete native Xschem fields: missing ") + name);
+    }
+    return *value;
+}
+
+void writeCoords(std::ostream &out, const std::vector<Point> &points)
+{
+    for (const Point &p : points) {
+        out << ' ';
+        writeCoord(out, p.x);
+        out << ' ';
+        writeCoord(out, p.y);
+    }
+}
+
+// Writes a shape that carries native fields exactly as Xschem staged it; false when it has none.
+bool writeNativeShapeRecord(std::ostream &out, const Shape &shape)
+{
+    const std::vector<Property> &props = shape.properties();
+    const std::string *attributes = findProperty(props, "xschem.native.attributes");
+    if (attributes == nullptr) {
+        return false;
+    }
+    const std::string &layer = requiredNativeProperty(props, "xschem.native.layer");
+    if (const Shape::PathData *path = shape.path(); path && findProperty(props, "geometry") == nullptr) {
+        out << 'L' << ' ' << layer;
+        writeCoords(out, path->points);
+    } else if (const Shape::RectData *rect = shape.rect()) {
+        out << 'B' << ' ' << layer;
+        writeCoords(out, {Point{rect->box.llx, rect->box.lly}, Point{rect->box.urx, rect->box.ury}});
+    } else if (const Shape::PolygonData *polygon = shape.polygon()) {
+        out << 'P' << ' ' << layer << ' ' << polygon->points.size();
+        writeCoords(out, polygon->points);
+    } else if (const Shape::TextData *text = shape.text()) {
+        out << 'T' << ' ' << '{' << text->text << '}';
+        writeCoords(out, {text->position});
+        out << ' ' << requiredNativeProperty(props, "xschem.native.rotate") << ' '
+            << requiredNativeProperty(props, "xschem.native.flip") << ' '
+            << requiredNativeProperty(props, "xschem.native.sizeX") << ' '
+            << requiredNativeProperty(props, "xschem.native.sizeY");
+    } else {
+        Shape::ArcData arc;
+        if (const Shape::ArcData *stored = shape.arc()) {
+            arc = *stored;
+        } else {
+            arc.radius = storedNumberC(requiredNativeProperty(props, "arc.radius"));
+            arc.startAngle = storedNumberC(requiredNativeProperty(props, "arc.startAngle"));
+            arc.endAngle = storedNumberC(requiredNativeProperty(props, "arc.endAngle"));
+            arc.center = {std::stoll(requiredNativeProperty(props, "arc.centerX")),
+                          std::stoll(requiredNativeProperty(props, "arc.centerY"))};
+        }
+        if (findProperty(props, "xschem.native.angles") == nullptr) {
+            normalizeArcAnglesForXschem(arc.startAngle, arc.endAngle);
+        }
+        out << 'A' << ' ' << layer;
+        for (const double value : {dbuToEditorUnits(arc.center.x, g_dbuPerEditorUnit),
+                                   dbuToEditorUnits(arc.center.y, g_dbuPerEditorUnit), arc.radius, arc.startAngle,
+                                   arc.endAngle}) {
+            out << ' ' << exactNumber(value);
+        }
+    }
+    out << " {" << *attributes << "}\n";
+    return true;
+}
+
+// The Xschem symbol reference of an instance: the one a native save kept, else its cell name.
+const std::string &xschemSymbol(const Instance &inst)
+{
+    const std::string *native = findProperty(inst.properties(), "editor.xschem.symbol");
+    return native ? *native : inst.cellName();
+}
+
+// An instance with native fields, exactly as Xschem staged it.
+void writeNativeComponentRecord(std::ostream &out, const Instance &inst, const std::string &attributes)
+{
+    int rotate = 0;
+    int mirror = 0;
+    xschemFromOrient(inst.transform().orient, rotate, mirror);
+    out << 'C' << " {" << xschemSymbol(inst) << '}';
+    writeCoords(out, {Point{inst.transform().x, inst.transform().y}});
+    out << ' ' << rotate << ' ' << mirror << " {" << attributes << "}\n";
+}
+
+// An instance as stored, without the fields the importer derives (core.primitive) or that only
+// tools read (editor.*, xschem.native.*).
+void writeStoredComponentRecord(std::ostream &out, const Instance &inst)
+{
+    Instance stored(xschemSymbol(inst), inst.transform());
+    for (const Property &prop : inst.properties()) {
+        if (prop.name != "core.primitive" && prop.name.rfind("editor.", 0) != 0 &&
+            prop.name.rfind("xschem.native.", 0) != 0) {
+            stored.properties().push_back(prop);
+        }
+    }
+    writeComponentRecord(out, stored);
 }
 
 std::string toLowerAscii(std::string value)
@@ -2982,6 +3091,8 @@ std::vector<Property> parseAttributes(const std::string &encoded)
     return props;
 }
 
+bool generatedNetName(const std::string &name) { return !name.empty() && name[0] == '#'; }
+
 XschemNets schematicNets(const std::vector<std::string> &records, XschemSymbols &symbols, double dbuPerEditorUnit)
 {
     auto value = [](const std::vector<Property> &props, const char *name) {
@@ -3064,8 +3175,7 @@ std::vector<Net> netsByName(const std::vector<NamedPoint> &points)
     std::map<std::pair<std::string, std::size_t>, std::size_t> index;
     std::vector<std::set<std::pair<std::int64_t, std::int64_t>>> seen;
     for (const NamedPoint &p : points) {
-        const bool madeUp = !p.net.empty() && p.net[0] == '#';
-        auto [it, added] = index.try_emplace({p.net, madeUp ? p.part : 0}, nets.size());
+        auto [it, added] = index.try_emplace({p.net, generatedNetName(p.net) ? p.part : 0}, nets.size());
         if (added) {
             nets.emplace_back(p.net);
             seen.emplace_back();
@@ -3094,6 +3204,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
     const std::uint32_t pinLayer = ensureLayer(content, "pin", LayerPurpose::Pin);
 
     std::vector<WireRec> wires;
+    bool oldFormat = true; // a file without file_version is 1.0 (read_xschem_file)
     for (const std::string &raw : records) {
         if (raw.empty()) {
             continue;
@@ -3101,6 +3212,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
         switch (raw[0]) {
         case 'v':
             parseVersionRecord(raw, content.sourceInfo());
+            oldFormat = content.sourceInfo().fileVersion().empty() || content.sourceInfo().fileVersion() == "1.0";
             break;
         case 'G':
         case 'K':
@@ -3110,7 +3222,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
             parseMetadataRecord(raw[0], raw, cell, content);
             break;
         case 'C': {
-            parseComponentRecord(raw, block, warnings);
+            parseComponentRecord(raw, block, warnings, nets != nullptr, oldFormat);
             if (raw.find("launcher.sym") != std::string::npos || raw.find("{launcher.sym}") != std::string::npos) {
                 setProperty(content.properties(), "section.launcher", raw);
             }
@@ -3164,6 +3276,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
     }
     if (nets) {
         buildNetsFromNetlist(*nets, wires, block);
+        setProperty(content.properties(), kPropXschemSymbols, "1");
     } else {
         buildNetsFromWires(wires, block);
     }
@@ -3175,12 +3288,21 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
     syncDualToolGraphProperties(block, content, GraphSyncDirection::FromXschemGraph);
 }
 
-void exportRecords(std::ostream &target, const Cell &cell, const CellContent &content)
+namespace {
+
+// Writes the records of exportRecords (native: of collectRecords) and, per record, the id of the
+// shape or instance it came from (0 for header and synthesized records).
+void writeRecords(std::ostream &out, std::vector<std::uint64_t> &ids, const Cell &cell, const CellContent &content,
+                  bool native)
 {
-    std::ostringstream out = numberStream(); // `target` may write numbers in the process's locale
     CellContent working = content;
-    const bool fromQucs = working.sourceInfo().format() == "qucs" || working.sourceInfo().format() == "qucs_s"
-        || blockLooksQucsNative(working.block());
+    const std::string &format = working.sourceInfo().format();
+    // Views read with Xschem's symbols are Xschem's (also file_version 1.0 ones without a v record);
+    // they and native records are written as stored.
+    const bool readWithSymbols = findProperty(working.properties(), kPropXschemSymbols) != nullptr;
+    const bool fromXschem = (native && format == "xschem") || readWithSymbols;
+    const bool asStored = native || readWithSymbols;
+    const bool fromQucs = format == "qucs" || format == "qucs_s" || (!fromXschem && blockLooksQucsNative(working.block()));
     if (fromQucs) {
         // Qucs diagram geometry is authoritative when opening in Xschem (fixes stale section.graph).
         syncDualToolGraphProperties(working.block(), working, GraphSyncDirection::FromQucsDiagram);
@@ -3193,10 +3315,13 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
 
     PrimitiveResolver resolver;
     resolver.loadFromEnvironment();
-    canonicalizeBlockPrimitives(working.block(), &resolver);
-    propagateNetNames(working.block(), &resolver, g_dbuPerEditorUnit);
+    if (!fromXschem) {
+        canonicalizeBlockPrimitives(working.block(), &resolver);
+        propagateNetNames(working.block(), &resolver, g_dbuPerEditorUnit);
+    }
 
     writeVersionRecord(out, working.sourceInfo());
+    ids.push_back(0);
     if (working.viewType() == ViewType::Symbol && isAnalogLibControllerSymbol(cell.name())) {
         // Xschem applies type/format from K (not G) for netlist_commands.
         writeSectionRecord(out, 'G', "");
@@ -3205,6 +3330,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
     } else {
         writeSectionRecord(out, 'G', "");
     }
+    ids.push_back(0);
 
     std::vector<Property> kProps;
     for (const Property &prop : working.properties()) {
@@ -3221,6 +3347,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
     if (!kProps.empty()) {
         normalizeSubcircuitMetadata(kProps);
         out << 'K' << ' ' << formatAttrBlock(kProps) << '\n';
+        ids.push_back(0);
     }
 
     const std::string *sectionV = findProperty(working.properties(), std::string(kSectionPrefix) + "v");
@@ -3229,6 +3356,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
     writeSectionRecord(out, 'V', sectionV ? *sectionV : "");
     writeSectionRecord(out, 'S', sectionS ? *sectionS : "");
     writeSectionRecord(out, 'E', sectionE ? *sectionE : "");
+    ids.insert(ids.end(), 3, 0);
 
     std::optional<std::string> graphRecord;
     if (fromQucs) {
@@ -3254,6 +3382,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
 
     std::vector<Shape::PathData> wirePaths;
     std::vector<std::vector<Property>> wirePropsOwned;
+    std::vector<std::uint64_t> wireIds;
     std::vector<const Shape *> orderedShapes;
     for (const Shape &shape : block.shapes()) {
         orderedShapes.push_back(&shape);
@@ -3276,6 +3405,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
             if (path->points.size() >= 2) {
                 wirePaths.push_back(*path);
                 wirePropsOwned.push_back(shape.properties());
+                wireIds.push_back(shape.id());
             }
         }
     }
@@ -3291,12 +3421,23 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
         }
     }
     for (std::size_t i = 0; i < wirePaths.size(); ++i) {
-        writeNetRecord(out, wirePaths[i], wirePropsOwned[i]);
+        if (const std::string *attributes = findProperty(wirePropsOwned[i], "xschem.native.attributes")) {
+            out << 'N';
+            writeCoords(out, {wirePaths[i].points[0], wirePaths[i].points[1]});
+            out << " {" << *attributes << "}\n";
+        } else {
+            writeNetRecord(out, wirePaths[i], wirePropsOwned[i]);
+        }
+        ids.push_back(wireIds[i]);
     }
 
     for (const Shape &shape : working.block().shapes()) {
         const LayerPurpose purpose = layerPurpose(working, shapeLayerId(shape));
         if (purpose == LayerPurpose::Wire) {
+            continue;
+        }
+        if (writeNativeShapeRecord(out, shape)) {
+            ids.push_back(shape.id());
             continue;
         }
         switch (shape.type()) {
@@ -3306,20 +3447,25 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
             } else {
                 writeLineRecord(out, *shape.path());
             }
+            ids.push_back(shape.id());
             break;
         case Shape::Type::Text:
             writeTextRecord(out, *shape.text(), shape.properties());
+            ids.push_back(shape.id());
             break;
         case Shape::Type::Polygon:
             writePolygonRecord(out, *shape.polygon(), shape.properties());
+            ids.push_back(shape.id());
             break;
         case Shape::Type::Rect:
             if (purpose == LayerPurpose::Pin) {
                 writePinRecord(out, *shape.rect(), shape.properties());
+                ids.push_back(shape.id());
             }
             break;
         case Shape::Type::Arc:
             writeArcRecord(out, *shape.arc(), shape.properties());
+            ids.push_back(shape.id());
             break;
         default:
             break;
@@ -3336,7 +3482,10 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
             || cell.find("launcher") != std::string::npos) {
             hasLauncher = true;
         }
-        if (fromQucs || instanceNeedsQucsExportRemap(inst)) {
+        ids.push_back(inst.id());
+        if (const std::string *attributes = findProperty(inst.properties(), "xschem.native.attributes")) {
+            writeNativeComponentRecord(out, inst, *attributes);
+        } else if (fromQucs || (!fromXschem && instanceNeedsQucsExportRemap(inst))) {
             Instance exported = instanceForQucsExport(inst);
             if (const std::string *val = findProperty(exported.properties(), "value")) {
                 const std::string raw = extractWriteRawFile(*val);
@@ -3364,6 +3513,8 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
                 }
             }
             writeComponentRecord(out, exported);
+        } else if (asStored) {
+            writeStoredComponentRecord(out, inst);
         } else {
             writeComponentRecord(out, inst);
         }
@@ -3375,6 +3526,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
             if (storedLauncher->empty() || storedLauncher->back() != '\n') {
                 out << '\n';
             }
+            ids.push_back(0);
             hasLauncher = true;
         }
     }
@@ -3398,6 +3550,7 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
         addProperty(launcher.properties(), "tclcommand",
                     "xschem raw_read $netlist_dir/" + waveRawFile + " " + rawType);
         writeComponentRecord(out, launcher);
+        ids.push_back(0);
     }
 
     if (graphRecord) {
@@ -3405,8 +3558,79 @@ void exportRecords(std::ostream &target, const Cell &cell, const CellContent &co
         if (graphRecord->empty() || graphRecord->back() != '\n') {
             out << '\n';
         }
+        ids.push_back(0);
     }
-    target << out.str();
+}
+
+} // namespace
+
+void exportRecords(std::ostream &out, const Cell &cell, const CellContent &content)
+{
+    std::ostringstream text = numberStream(); // `out` may write numbers in the process's locale
+    std::vector<std::uint64_t> ids;
+    writeRecords(text, ids, cell, content, false);
+    out << text.str();
+}
+
+std::vector<Record> collectRecords(const Cell &cell, const CellContent &content)
+{
+    std::ostringstream text = numberStream();
+    std::vector<std::uint64_t> ids;
+    writeRecords(text, ids, cell, content, true);
+    std::vector<std::string> errors;
+    const std::vector<std::string> lines = readRecordsFromText(text.str(), errors);
+    if (!errors.empty()) {
+        throw std::runtime_error("Xschem export cannot be read back: " + errors.front());
+    }
+    if (lines.size() != ids.size()) {
+        throw std::logic_error("Xschem export wrote " + std::to_string(lines.size()) + " records for " +
+                               std::to_string(ids.size()) + " objects");
+    }
+    std::vector<Record> records;
+    records.reserve(lines.size());
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        records.push_back(parseRecord(lines[i]));
+        records.back().id = ids[i];
+    }
+    return records;
+}
+
+std::string exactNumber(double value)
+{
+    char buffer[64];
+    const auto [end, status] = std::to_chars(buffer, buffer + sizeof buffer, value);
+    if (status != std::errc()) {
+        throw std::runtime_error("Cannot format Xschem number");
+    }
+    return std::string(buffer, end);
+}
+
+std::string formatRecord(const Record &r)
+{
+    std::ostringstream out = numberStream();
+    out << r.kind;
+    if (std::string("vGKVSEF").find(r.kind) == std::string::npos) {
+        if (r.kind == 'C' || r.kind == 'T') {
+            out << " {" << r.text << '}';
+        }
+        if (std::string("LBAP").find(r.kind) != std::string::npos) {
+            out << ' ' << r.layer;
+        }
+        if (r.kind == 'P') {
+            out << ' ' << r.values.size() / 2;
+        }
+        for (std::size_t i = 0; i < r.values.size(); ++i) {
+            if (i == 2 && r.kind == 'T') {
+                out << ' ' << r.rotation << ' ' << r.flip;
+            }
+            out << ' ' << exactNumber(r.values[i]);
+        }
+        if (r.kind == 'C') {
+            out << ' ' << r.rotation << ' ' << r.flip;
+        }
+    }
+    out << " {" << r.attributes << '}';
+    return out.str();
 }
 
 } // namespace room::xschem

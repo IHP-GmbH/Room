@@ -127,13 +127,8 @@ std::vector<std::string> XschemSymbols::splitLibraryPath(const std::string &list
 
 void XschemSymbols::addEmbedded(const std::string &reference, const std::vector<std::string> &records, bool oldFormat)
 {
-    const std::string name = storedName(reference, oldFormat);
+    const std::string name = loadedReference(reference, oldFormat);
     if (!m_loaded.count(name)) m_loaded[name] = std::make_unique<XschemSymbol>(read(records, oldFormat));
-}
-
-std::string XschemSymbols::storedName(const std::string &reference, bool oldFormat)
-{
-    return oldFormat ? fs::path(reference).replace_extension(".sym").string() : reference;
 }
 
 std::string XschemSymbols::path(const std::string &reference) const
@@ -163,13 +158,18 @@ std::string XschemSymbols::path(const std::string &reference) const
     return m_schematicFolder + "/" + name;
 }
 
+std::string loadedReference(const std::string &reference, bool oldFormat)
+{
+    return oldFormat ? fs::path(reference).replace_extension(".sym").string() : reference;
+}
+
 const XschemSymbol *XschemSymbols::find(const std::string &reference, bool oldFormat)
 {
     if (reference.rfind("tcleval(", 0) == 0)
         throw std::runtime_error("symbol reference is a Tcl expression, which only Xschem can evaluate");
     if (std::regex_match(reference, std::regex("[^ \t()]+\\([^()]*\\)[ \t]*")))
         throw std::runtime_error("symbol reference is a generator command, which only Xschem can run");
-    const std::string name = storedName(reference, oldFormat);
+    const std::string name = loadedReference(reference, oldFormat);
     auto [it, added] = m_loaded.try_emplace(name);
     if (added) {
         const std::string file = path(name);

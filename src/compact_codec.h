@@ -118,6 +118,12 @@ void writeCompactBlock(schema::CompactBlock::Builder builder, const Block &block
 Block readCompactBlock(schema::CompactBlock::Reader reader, std::uint64_t highestId);
 
 /*!****************************************************************************************
+ * \brief Replaces the shape ids of a written compact block, one per shape in the order
+ *        readCompactBlock emits them. Throws when the count differs from the block's shapes.
+ *****************************************************************************************/
+void setCompactShapeIds(schema::CompactBlock::Builder builder, const std::vector<std::uint64_t> &ids);
+
+/*!****************************************************************************************
  * \brief Returns true if the compact block carries geometry or hierarchy.
  * \param reader   CompactBlock reader to inspect.
  * \return         True when layer shapes, instances, or nets are present.

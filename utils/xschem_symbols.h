@@ -9,6 +9,10 @@
 
 namespace room::xschem {
 
+// The symbol reference Xschem holds after loading an instance: load_inst replaces the extension
+// of references read from a file_version 1.0 file with .sym.
+std::string loadedReference(const std::string &reference, bool oldFormat);
+
 // A symbol's attributes (K record, or G while empty) and pins: layer 5 box centers, ignoring
 // symbol_ignore, in file order or by sim_pinnumber when every pin has one. Nested instance pins
 // are not symbol pins (Xschem moves them to another layer).
@@ -53,8 +57,6 @@ public:
     std::string searchDescription() const;
 
 private:
-    // The key a reference is stored and found under: 1.0 files name the cell, so .sym is added.
-    static std::string storedName(const std::string &reference, bool oldFormat);
     std::string path(const std::string &reference) const;
     XschemSymbol read(const std::vector<std::string> &records, bool oldFormat);
 
