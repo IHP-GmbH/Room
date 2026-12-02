@@ -101,6 +101,7 @@ set(ROOM_SOURCES
     src/room_file_io.cpp
     src/serialization.cpp
     src/compact_codec.cpp
+    src/object_ids.cpp
     src/varint_codec.cpp
     ${GENERATED_SOURCES}
 )

@@ -56,6 +56,8 @@ struct Shape {
     arc     @4 :ArcGeom;
   }
   properties @5 :List(Property);
+  # Object id, unique per block across shapes, instances and nets. 0 = unassigned.
+  id @6 :UInt64;
 }
 
 struct Instance {
@@ -76,6 +78,8 @@ struct Instance {
   # Delta + zigzag/varint. Non-empty preferred over offsetX/offsetY.
   offsetXPacked @11 :Data;
   offsetYPacked @12 :Data;
+  # Object id, unique per block across shapes, instances and nets. 0 = unassigned.
+  id @13 :UInt64;
 }
 
 struct Term {
@@ -89,6 +93,8 @@ struct Net {
   terms   @1 :List(Term);
   sigType @2 :SigType = signal;
   enum SigType { signal @0; power @1; ground @2; clock @3; }
+  # Object id, unique per block across shapes, instances and nets. 0 = unassigned.
+  id      @3 :UInt64;
 }
 
 struct Block {
@@ -96,4 +102,7 @@ struct Block {
   instances @1 :List(Instance);
   nets      @2 :List(Net);
   bbox      @3 :Box;
+  # Largest object id ever given in this block, deleted objects included; new ids go above it.
+  # Compact views keep it in their block shell. 0 = only the ids present count.
+  highestId @4 :UInt64;
 }

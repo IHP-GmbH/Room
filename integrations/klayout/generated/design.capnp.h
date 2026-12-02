@@ -143,7 +143,7 @@ struct Shape {
   };
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(8998e25dbc0bb7df, 1, 2)
+    CAPNP_DECLARE_STRUCT_HEADER(8998e25dbc0bb7df, 2, 2)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -158,7 +158,7 @@ struct Instance {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(afeec16de4ecde8b, 5, 7)
+    CAPNP_DECLARE_STRUCT_HEADER(afeec16de4ecde8b, 6, 7)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -190,7 +190,7 @@ struct Net {
 
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(f34ef8a85c21fdc8, 1, 2)
+    CAPNP_DECLARE_STRUCT_HEADER(f34ef8a85c21fdc8, 2, 2)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -205,7 +205,7 @@ struct Block {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(fa32feab91698bde, 0, 4)
+    CAPNP_DECLARE_STRUCT_HEADER(fa32feab91698bde, 1, 4)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -747,6 +747,8 @@ public:
   inline bool hasProperties() const;
   inline  ::capnp::List< ::room::schema::Property,  ::capnp::Kind::STRUCT>::Reader getProperties() const;
 
+  inline  ::uint64_t getId() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -823,6 +825,9 @@ public:
   inline void adoptProperties(::capnp::Orphan< ::capnp::List< ::room::schema::Property,  ::capnp::Kind::STRUCT>>&& value);
   inline ::capnp::Orphan< ::capnp::List< ::room::schema::Property,  ::capnp::Kind::STRUCT>> disownProperties();
 
+  inline  ::uint64_t getId();
+  inline void setId( ::uint64_t value);
+
 private:
   ::capnp::_::StructBuilder _builder;
   template <typename, ::capnp::Kind>
@@ -898,6 +903,8 @@ public:
 
   inline bool hasOffsetYPacked() const;
   inline  ::capnp::Data::Reader getOffsetYPacked() const;
+
+  inline  ::uint64_t getId() const;
 
 private:
   ::capnp::_::StructReader _reader;
@@ -995,6 +1002,9 @@ public:
   inline  ::capnp::Data::Builder initOffsetYPacked(unsigned int size);
   inline void adoptOffsetYPacked(::capnp::Orphan< ::capnp::Data>&& value);
   inline ::capnp::Orphan< ::capnp::Data> disownOffsetYPacked();
+
+  inline  ::uint64_t getId();
+  inline void setId( ::uint64_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -1145,6 +1155,8 @@ public:
 
   inline  ::room::schema::Net::SigType getSigType() const;
 
+  inline  ::uint64_t getId() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -1189,6 +1201,9 @@ public:
 
   inline  ::room::schema::Net::SigType getSigType();
   inline void setSigType( ::room::schema::Net::SigType value);
+
+  inline  ::uint64_t getId();
+  inline void setId( ::uint64_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -1245,6 +1260,8 @@ public:
   inline bool hasBbox() const;
   inline  ::room::schema::Box::Reader getBbox() const;
 
+  inline  ::uint64_t getHighestId() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -1300,6 +1317,9 @@ public:
   inline  ::room::schema::Box::Builder initBbox();
   inline void adoptBbox(::capnp::Orphan< ::room::schema::Box>&& value);
   inline ::capnp::Orphan< ::room::schema::Box> disownBbox();
+
+  inline  ::uint64_t getHighestId();
+  inline void setHighestId( ::uint64_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -2061,6 +2081,20 @@ inline ::capnp::Orphan< ::capnp::List< ::room::schema::Property,  ::capnp::Kind:
       ::capnp::bounded<1>() * ::capnp::POINTERS));
 }
 
+inline  ::uint64_t Shape::Reader::getId() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t Shape::Builder::getId() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void Shape::Builder::setId( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
 inline bool Instance::Reader::hasCellName() const {
   return !_reader.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
@@ -2396,6 +2430,20 @@ inline ::capnp::Orphan< ::capnp::Data> Instance::Builder::disownOffsetYPacked() 
       ::capnp::bounded<6>() * ::capnp::POINTERS));
 }
 
+inline  ::uint64_t Instance::Reader::getId() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t Instance::Builder::getId() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void Instance::Builder::setId( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
 inline bool Term::Reader::hasName() const {
   return !_reader.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
@@ -2565,6 +2613,20 @@ inline void Net::Builder::setSigType( ::room::schema::Net::SigType value) {
       ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
 }
 
+inline  ::uint64_t Net::Reader::getId() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t Net::Builder::getId() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void Net::Builder::setId( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
 inline bool Block::Reader::hasShapes() const {
   return !_reader.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
@@ -2704,6 +2766,20 @@ inline void Block::Builder::adoptBbox(
 inline ::capnp::Orphan< ::room::schema::Box> Block::Builder::disownBbox() {
   return ::capnp::_::PointerHelpers< ::room::schema::Box>::disown(_builder.getPointerField(
       ::capnp::bounded<3>() * ::capnp::POINTERS));
+}
+
+inline  ::uint64_t Block::Reader::getHighestId() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t Block::Builder::getHighestId() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void Block::Builder::setHighestId( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace

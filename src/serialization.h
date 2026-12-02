@@ -59,6 +59,7 @@ struct VisitedInstance {
  *
  * Geometry is taken from the verbose block when that block has shapes or placements,
  * and from the compact block otherwise. Shapes are handed over one at a time.
+ * Object ids are not handed over.
  *****************************************************************************************/
 struct LayoutVisitHandlers {
     std::function<void(const std::string &libName, const std::vector<Property> &libProperties)> onFile;
