@@ -37,6 +37,7 @@ SOURCES += \
   $$CORE_SRC/lib.cpp \
   $$CORE_SRC/lib_index.cpp \
   $$CORE_SRC/database.cpp \
+  $$CORE_SRC/safe_save.cpp \
   $$CORE_SRC/file_summary.cpp \
   $$CORE_SRC/serialization.cpp \
   $$CORE_SRC/mapped_file.cpp \
