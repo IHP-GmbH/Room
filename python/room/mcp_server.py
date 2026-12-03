@@ -15,7 +15,9 @@ Convenience wrappers (info/ls/sniff/convert) are thin helpers around that API.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
+import io
 import json
 import sys
 import traceback
@@ -94,6 +96,8 @@ def _api_help_text() -> str:
         "",
         "MCP tools: room_python_eval (full API), room_api_help, room_api_dir,",
         "           room_info, room_ls, room_sniff, room_convert",
+        "room_python_eval always returns {code, stdout, result|ok} so the client",
+        "sees the script (layout create, schematic edits, …), not only 'ok'.",
         "Note: copying a view into another library cell folder is a DOOR operation",
         "(copy_selected_view), not a single Database method.",
     ]
@@ -148,15 +152,16 @@ def _tool_defs() -> list[dict[str, Any]]:
             "description": (
                 "FULL ROOM Python API access. Exec Python with `import room` semantics "
                 "(open/create/from_*, Database/Cell/CellContent, pins/instances/shapes, "
-                "save/to_gds/…). Assign `result = …` to return data. Prefer this for any "
-                "ROOM question that is not covered by a thin helper tool."
+                "save/to_gds/…). Always echoes the executed source plus captured stdout. "
+                "Assign `result = …` for structured data. Prefer this for any ROOM question "
+                "that is not covered by a thin helper tool."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "code": {
                         "type": "string",
-                        "description": "Python 3 source; use print or set result=",
+                        "description": "Python 3 source; printed back in the tool result with stdout",
                     },
                 },
                 "required": ["code"],
@@ -307,10 +312,15 @@ def _call_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             if not code.strip():
                 return _err_text("code is required")
             ns = _eval_namespace()
-            exec(compile(code, "<room_python_eval>", "exec"), ns, ns)  # noqa: S102
+            stdout_buf = io.StringIO()
+            with contextlib.redirect_stdout(stdout_buf):
+                exec(compile(code, "<room_python_eval>", "exec"), ns, ns)  # noqa: S102
+            payload: dict[str, Any] = {"code": code, "stdout": stdout_buf.getvalue()}
             if "result" in ns:
-                return _ok_text(json.dumps({"result": ns["result"]}, indent=2, default=str))
-            return _ok_text("ok")
+                payload["result"] = ns["result"]
+            else:
+                payload["ok"] = True
+            return _ok_text(json.dumps(payload, indent=2, default=str))
 
         if name == "room_convert":
             source = str(args.get("source", "")).strip()
