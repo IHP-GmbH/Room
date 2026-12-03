@@ -67,8 +67,8 @@ db::ICplxTrans make_transform (const room::Transform &transform)
   case room::Orient::MY90: rot = db::FTrans (db::FTrans::m45); break;
   }
 
-  // ICplxTrans has no (FTrans, Vector) ctor; go through Trans (orientation + displacement).
-  db::ICplxTrans result = db::ICplxTrans (db::Trans (rot, db::Vector (cast_coord (transform.x), cast_coord (transform.y))));
+  // ICplxTrans/Trans take the FTrans code + displacement, not FTrans by value.
+  db::ICplxTrans result = db::ICplxTrans (db::Trans (rot.rot (), db::Vector (cast_coord (transform.x), cast_coord (transform.y))));
   if (transform.mag != 1.0) {
     result = result * db::ICplxTrans (transform.mag);
   }
