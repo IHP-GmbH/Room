@@ -345,7 +345,7 @@ void annotatePrimitiveReference(Instance &inst);
 std::string modelNameFromPrimitiveRef(const std::string &ref)
 {
     std::string stem = cellStem(ref);
-    for (const char *suffix : {".symbol.room", ".schematic.room", ".symbol", ".schematic"}) {
+    for (const char *suffix : {".symbol.room", ".schematic.room", ".symbol.core", ".symbol", ".schematic"}) {
         const std::size_t len = std::strlen(suffix);
         if (stem.size() > len && stem.compare(stem.size() - len, len, suffix) == 0) {
             stem.resize(stem.size() - len);
@@ -353,6 +353,37 @@ std::string modelNameFromPrimitiveRef(const std::string &ref)
         }
     }
     return stem;
+}
+
+// Native IHP Xschem uses C {sg13g2_pr/sg13_hv_pmos.sym}. Bare sg13_hv_pmos.sym does not
+// resolve: xschemrc puts the PDK *parent* (…/libs.tech/xschem) on pathlist, not sg13g2_pr/.
+std::string xschemSymRefFromPrimitiveRef(const std::string &ref)
+{
+    if (ref.empty()) {
+        return {};
+    }
+    std::string path = ref;
+    for (char &ch : path) {
+        if (ch == '\\') {
+            ch = '/';
+        }
+    }
+    for (const char *suffix : {".symbol.core", ".symbol.room", ".schematic.core", ".schematic.room",
+                               ".symbol", ".schematic", ".core"}) {
+        const std::size_t len = std::strlen(suffix);
+        if (path.size() > len && path.compare(path.size() - len, len, suffix) == 0) {
+            path.resize(path.size() - len);
+            break;
+        }
+    }
+    if (path.size() < 4 || path.compare(path.size() - 4, 4, ".sym") != 0) {
+        path += ".sym";
+    }
+    // Require lib/cell.sym — bare names stay on the resolvedModel+".sym" fallback.
+    if (path.find('/') == std::string::npos) {
+        return {};
+    }
+    return path;
 }
 
 bool isPlaceholderLibModel(const std::string &model)
@@ -427,8 +458,16 @@ Instance instanceForQucsExport(const Instance &src)
     }
     bool remappedToNativePdk = false;
     if (symbol == "qucs_blackbox.sym" && !isPlaceholderLibModel(resolvedModel) && resolvedModel.front() != '.') {
-        // PDK / analogLib / hierarchy cell: let Xschem resolve via ROOM_PRIMITIVE index or sibling *.sym.
+        // Prefer lib/cell.sym from core.primitive so pathlist (PDK parent of sg13g2_pr)
+        // matches native IHP: C {sg13g2_pr/sg13_hv_pmos.sym}. Bare cell.sym misses.
         symbol = resolvedModel + ".sym";
+        if (const std::string *prim = findProperty(src.properties(), "core.primitive");
+            prim && !prim->empty()) {
+            const std::string prefixed = xschemSymRefFromPrimitiveRef(*prim);
+            if (!prefixed.empty()) {
+                symbol = prefixed;
+            }
+        }
         remappedToNativePdk = true;
     }
 
