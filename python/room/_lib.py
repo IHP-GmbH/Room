@@ -89,13 +89,17 @@ def _candidate_dll_paths() -> list[Path]:
 
     here = Path(__file__).resolve().parent
     # Prefer native lib shipped inside the installed/editable package.
+    # Door portable layout: …/dist-bundle/python/room/_lib.py → sibling …/lib/.
     roots = [
         here,
         here.parent,
+        here.parent.parent / "lib",
+        here.parent.parent / "bin",
         here.parent.parent / "build-python" / "python",
         here.parent.parent / "build" / "python",
         Path.cwd(),
         Path.cwd() / "python",
+        Path.cwd() / "lib",
     ]
     names = [
         "room_c.dll",
