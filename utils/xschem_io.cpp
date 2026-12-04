@@ -2760,6 +2760,7 @@ void exportRecords(std::ostream &out, const Cell &cell, const CellContent &conte
             }
         }
     }
+    std::vector<std::pair<Point, Point>> gndSnaps;
     if (!pinRetargets.empty() && !wirePaths.empty()) {
         std::vector<std::vector<Point>> polylines;
         polylines.reserve(wirePaths.size());
@@ -2767,6 +2768,7 @@ void exportRecords(std::ostream &out, const Cell &cell, const CellContent &conte
             polylines.push_back(path.points);
         }
         retargetWirePolylinesQucsToCore(polylines, pinRetargets, g_dbuPerEditorUnit);
+        gndSnaps = snapGndOriginsToWireEnds(block.instances(), polylines, g_dbuPerEditorUnit);
         for (std::size_t i = 0; i < wirePaths.size(); ++i) {
             wirePaths[i].points = std::move(polylines[i]);
         }
@@ -2819,6 +2821,29 @@ void exportRecords(std::ostream &out, const Cell &cell, const CellContent &conte
         }
         if (fromQucs || instanceNeedsQucsExportRemap(inst)) {
             Instance exported = instanceForQucsExport(inst);
+            // FET pin X-lift moves vertical runs; snap GND C-records onto the new wire column.
+            if (!gndSnaps.empty()) {
+                const std::string gndStem = cellStem(exported.cellName());
+                const std::string *gndType = findProperty(exported.properties(), "qucs.type");
+                const bool isGnd = gndStem == "GND" || gndStem == "gnd"
+                    || (gndType && (*gndType == "GND" || *gndType == "gnd"));
+                if (isGnd) {
+                    const Point origin{exported.transform().x, exported.transform().y};
+                    for (const auto &snap : gndSnaps) {
+                        const std::int64_t dx = origin.x - snap.first.x;
+                        const std::int64_t dy = origin.y - snap.first.y;
+                        if (dx * dx + dy * dy <= 4) {
+                            Transform xf = exported.transform();
+                            xf.x = snap.second.x;
+                            xf.y = snap.second.y;
+                            Instance moved(exported.cellName(), xf);
+                            moved.properties() = exported.properties();
+                            exported = std::move(moved);
+                            break;
+                        }
+                    }
+                }
+            }
             if (const std::string *val = findProperty(exported.properties(), "value")) {
                 const std::string raw = extractWriteRawFile(*val);
                 if (!raw.empty()) {

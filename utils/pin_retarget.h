@@ -56,4 +56,12 @@ void retargetWirePolylinesQucsToCore(std::vector<std::vector<Point>> &polylines,
                                      const std::vector<std::pair<Point, Point>> &pinRetargets,
                                      double dbuPerEditorUnit);
 
+/*! After FET pin X-lifts move whole vertical runs, GND instances stay on the old
+ *  column and visually detach. Return (oldOrigin, newOrigin) snaps so export can
+ *  place gnd.sym on the retargeted wire end (same Y, nearby X within ~FET pin shift).
+ */
+std::vector<std::pair<Point, Point>> snapGndOriginsToWireEnds(
+    const std::vector<Instance> &instances, const std::vector<std::vector<Point>> &polylines,
+    double dbuPerEditorUnit);
+
 } // namespace room

@@ -594,4 +594,65 @@ void retargetWirePolylinesQucsToCore(std::vector<std::vector<Point>> &polylines,
     }
 }
 
+namespace {
+
+bool instanceIsGnd(const Instance &inst)
+{
+    const std::string stem = pinRetargetBaseName(inst.cellName());
+    if (stem == "GND" || stem == "gnd") {
+        return true;
+    }
+    if (const std::string *qt = findProp(inst.properties(), "qucs.type"); qt && (*qt == "GND" || *qt == "gnd")) {
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<std::pair<Point, Point>> snapGndOriginsToWireEnds(
+    const std::vector<Instance> &instances, const std::vector<std::vector<Point>> &polylines,
+    double dbuPerEditorUnit)
+{
+    std::vector<std::pair<Point, Point>> snaps;
+    if (polylines.empty()) {
+        return snaps;
+    }
+    double scale = (dbuPerEditorUnit > 0.0) ? dbuPerEditorUnit : 1.0;
+    if (scale > 1.0) {
+        // Qucs-origin sheets store editor units in the block; don't inflate the window.
+        scale = 1.0;
+    }
+    const std::int64_t yTol = std::max<std::int64_t>(2, static_cast<std::int64_t>(std::llround(2.0 * scale)));
+    // IHP Qucs→Xschem FET pins shift by 20 editor units in X; allow a little slack.
+    const std::int64_t maxDx = std::max<std::int64_t>(30, static_cast<std::int64_t>(std::llround(30.0 * scale)));
+
+    for (const Instance &inst : instances) {
+        if (!instanceIsGnd(inst)) {
+            continue;
+        }
+        const Point origin{inst.transform().x, inst.transform().y};
+        std::int64_t bestDx = maxDx + 1;
+        Point best = origin;
+        for (const auto &poly : polylines) {
+            for (const Point &pt : poly) {
+                const std::int64_t dy = std::llabs(pt.y - origin.y);
+                if (dy > yTol) {
+                    continue;
+                }
+                const std::int64_t dx = std::llabs(pt.x - origin.x);
+                if (dx == 0 || dx > maxDx || dx >= bestDx) {
+                    continue;
+                }
+                bestDx = dx;
+                best = Point{pt.x, origin.y};
+            }
+        }
+        if (bestDx <= maxDx && (best.x != origin.x || best.y != origin.y)) {
+            snaps.emplace_back(origin, best);
+        }
+    }
+    return snaps;
+}
+
 } // namespace room
