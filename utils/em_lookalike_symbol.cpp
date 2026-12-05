@@ -144,16 +144,29 @@ bool fillLookalikeOutlineFromLayoutRoom(const std::string &layoutPath,
 
     inout.outlinePolysUm.clear();
     inout.hasBBox = false;
-    std::size_t shapeCount = 0;
+
+    struct Cand {
+        std::vector<std::pair<double, double>> poly;
+        double area = 0.0;
+    };
+    std::vector<Cand> cands;
 
     auto addPoly = [&](std::vector<std::pair<double, double>> poly) {
         if (poly.size() < 2)
             return;
         expandBBoxPoly(inout, poly);
-        if (shapeCount < kMaxOutlineShapes) {
-            inout.outlinePolysUm.push_back(std::move(poly));
-            ++shapeCount;
+        double minX = poly.front().first, maxX = poly.front().first;
+        double minY = poly.front().second, maxY = poly.front().second;
+        for (const auto &pt : poly) {
+            minX = std::min(minX, pt.first);
+            maxX = std::max(maxX, pt.first);
+            minY = std::min(minY, pt.second);
+            maxY = std::max(maxY, pt.second);
         }
+        const double area = std::abs((maxX - minX) * (maxY - minY));
+        if (area < 1e-12)
+            return;
+        cands.push_back({std::move(poly), area});
     };
 
     for (const Shape &shape : layout->block().shapes()) {
@@ -213,9 +226,16 @@ bool fillLookalikeOutlineFromLayoutRoom(const std::string &layoutPath,
         return false;
     }
 
-    // Dense layouts: keep bbox body only (pins still use real port XY).
-    if (shapeCount >= kMaxOutlineShapes)
-        inout.outlinePolysUm.clear();
+    // Dense layouts: keep the largest rings (metal silhouette), not a bare bbox.
+    if (cands.size() > kMaxOutlineShapes) {
+        std::partial_sort(cands.begin(), cands.begin() + static_cast<std::ptrdiff_t>(kMaxOutlineShapes),
+                          cands.end(),
+                          [](const Cand &a, const Cand &b) { return a.area > b.area; });
+        cands.resize(kMaxOutlineShapes);
+    }
+    inout.outlinePolysUm.reserve(cands.size());
+    for (Cand &c : cands)
+        inout.outlinePolysUm.push_back(std::move(c.poly));
 
     return true;
 }

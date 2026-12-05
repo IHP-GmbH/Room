@@ -56,7 +56,9 @@ std::string writeLookalikeSymbolRoom(const EmLookalikeInput &in);
 
 /*!
  * Fills bbox and outlinePolysUm from a `.layout.room` (top cell or sole cell).
- * Does not clear ports. Caps the number of copied shapes for dense layouts.
+ * Does not clear ports. Caps dense layouts to the largest rings (by bbox area)
+ * so the lookalike keeps a metal silhouette instead of a bare bounding box.
+ * Does not flatten cell instances — prefer GDS flatten from EMStudio when available.
  * \return true when a usable bbox was obtained.
  */
 bool fillLookalikeOutlineFromLayoutRoom(const std::string &layoutPath,
