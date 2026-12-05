@@ -51,3 +51,4 @@ build-tools/
 _rebuild_room.log
 third_party/capnp-install-linux/
 third_party/capnproto-linux/
+.*.room-lock

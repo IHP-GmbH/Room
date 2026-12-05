@@ -10,8 +10,11 @@
 #include "coord_scale.h"
 #include "xschem_format.h"
 #include "xschem_io.h"
+#include "xschem_symbols.h"
 
 #include <cctype>
+#include <filesystem>
+#include <stdexcept>
 
 namespace room {
 namespace {
@@ -123,7 +126,31 @@ Database XschemImporter::importTextInto(Database db, const std::vector<std::stri
     content.setDbuPerEditorUnit(kXschemDbuPerEditorUnit);
     content.clearOpaquePayload();
 
-    xschem::importRecords(records, cell, content, m_warnings);
+    const bool readSymbols = m_options.libraryPath && viewType == ViewType::Schematic;
+    try {
+        std::optional<xschem::XschemNets> nets;
+        if (readSymbols) {
+            namespace fs = std::filesystem;
+            const fs::path folder = sourcePath.empty() ? fs::current_path() : fs::absolute(sourcePath).parent_path();
+            xschem::XschemSymbols symbols(*m_options.libraryPath, folder.string());
+            nets = xschem::schematicNets(records, symbols, content.dbuPerEditorUnit());
+        }
+        xschem::importRecords(records, cell, content, m_warnings, nets ? &*nets : nullptr);
+    } catch (const std::exception &error) {
+        m_errors.push_back(error.what());
+        return db;
+    }
+    // Compact geometry can reorder paths. Wire order decides the netlister's #netN numbers, so the
+    // exporter writes wires back in source order.
+    if (readSymbols) {
+        std::size_t wireIndex = 0;
+        for (Shape &shape : content.block().shapes()) {
+            const Shape::PathData *wire = shape.path();
+            if (wire && content.layers().at(wire->layerId).purpose == LayerPurpose::Wire) {
+                shape.properties().push_back({xschem::kPropWireIndex, std::to_string(wireIndex++)});
+            }
+        }
+    }
     if (!sourcePath.empty()) {
         content.properties().push_back({xschem::kPropSourcePath, sourcePath});
     }

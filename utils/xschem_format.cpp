@@ -74,4 +74,15 @@ void xschemFromOrient(Orient orient, int &rotate, int &mirror)
     }
 }
 
+std::pair<double, double> placeSymbolPoint(double x, double y, double x0, double y0, int rotate, int mirror)
+{
+    const double mx = mirror ? -x : x;
+    switch (rotate & 3) {
+    case 1: return {x0 - y, y0 + mx};
+    case 2: return {x0 - mx, y0 - y};
+    case 3: return {x0 + y, y0 - mx};
+    default: return {x0 + mx, y0 + y};
+    }
+}
+
 } // namespace room::xschem

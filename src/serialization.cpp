@@ -12,6 +12,7 @@
 #include "file_summary.h"
 
 #include "compact_codec.h"
+#include "object_ids.h"
 #include "varint_codec.h"
 #include "layer_utils.h"
 #include "lib_index.h"
@@ -226,6 +227,8 @@ std::vector<Property> readProperties(capnp::List<schema::Property>::Reader listR
     return out;
 }
 
+} // namespace
+
 void writeLayerSpec(schema::LayerSpec::Builder b, const LayerSpec &layer)
 {
     b.setLayerNum(layer.layerNum);
@@ -233,6 +236,8 @@ void writeLayerSpec(schema::LayerSpec::Builder b, const LayerSpec &layer)
     b.setName(layer.name);
     b.setPurpose(toSchemaPurpose(layer.purpose));
 }
+
+namespace {
 
 LayerSpec readLayerSpec(schema::LayerSpec::Reader r)
 {
@@ -244,8 +249,11 @@ LayerSpec readLayerSpec(schema::LayerSpec::Reader r)
     return layer;
 }
 
+} // namespace
+
 void writeShape(schema::Shape::Builder b, const Shape &shape)
 {
+    b.setId(shape.id());
     switch (shape.type()) {
     case Shape::Type::Rect: {
         const auto &r = *shape.rect();
@@ -309,6 +317,35 @@ void writeShape(schema::Shape::Builder b, const Shape &shape)
     }
     writeProperties(b.initProperties(shape.properties().size()), shape.properties());
 }
+
+void writeInstance(schema::Instance::Builder ib, const Instance &inst)
+{
+    ib.setCellName(inst.cellName());
+    writeTransform(ib.initTransform(), inst.transform());
+    if (inst.columns() > 1 || inst.rows() > 1) {
+        ib.setColumns(inst.columns());
+        ib.setRows(inst.rows());
+        ib.setStepX(inst.stepX());
+        ib.setStepY(inst.stepY());
+    }
+    writeProperties(ib.initProperties(inst.properties().size()), inst.properties());
+    ib.setId(inst.id());
+}
+
+void writeNet(schema::Net::Builder nb, const Net &net)
+{
+    nb.setId(net.id());
+    nb.setName(net.name());
+    nb.setSigType(toSchemaSigType(net.sigType()));
+    auto terms = nb.initTerms(net.terms().size());
+    for (std::size_t j = 0; j < net.terms().size(); ++j) {
+        terms[j].setName(net.terms()[j].name());
+        terms[j].setLayerId(net.terms()[j].layerId());
+        writePoint(terms[j].initPosition(), net.terms()[j].position());
+    }
+}
+
+namespace {
 
 Shape readShape(schema::Shape::Reader r)
 {
@@ -382,38 +419,21 @@ Shape readShape(schema::Shape::Reader r)
 
 void writeBlock(schema::Block::Builder b, const Block &block)
 {
+    validateObjectIds(block);
     auto shapes = b.initShapes(block.shapes().size());
     for (std::size_t i = 0; i < block.shapes().size(); ++i) {
         writeShape(shapes[i], block.shapes()[i]);
     }
     auto insts = b.initInstances(block.instances().size());
     for (std::size_t i = 0; i < block.instances().size(); ++i) {
-        const auto &inst = block.instances()[i];
-        auto ib = insts[i];
-        ib.setCellName(inst.cellName());
-        writeTransform(ib.initTransform(), inst.transform());
-        if (inst.columns() > 1 || inst.rows() > 1) {
-            ib.setColumns(inst.columns());
-            ib.setRows(inst.rows());
-            ib.setStepX(inst.stepX());
-            ib.setStepY(inst.stepY());
-        }
-        writeProperties(ib.initProperties(inst.properties().size()), inst.properties());
+        writeInstance(insts[i], block.instances()[i]);
     }
     auto nets = b.initNets(block.nets().size());
     for (std::size_t i = 0; i < block.nets().size(); ++i) {
-        const auto &net = block.nets()[i];
-        auto nb = nets[i];
-        nb.setName(net.name());
-        nb.setSigType(toSchemaSigType(net.sigType()));
-        auto terms = nb.initTerms(net.terms().size());
-        for (std::size_t j = 0; j < net.terms().size(); ++j) {
-            terms[j].setName(net.terms()[j].name());
-            terms[j].setLayerId(net.terms()[j].layerId());
-            writePoint(terms[j].initPosition(), net.terms()[j].position());
-        }
+        writeNet(nets[i], block.nets()[i]);
     }
     writeBox(b.initBbox(), block.bbox());
+    b.setHighestId(block.highestId());
 }
 
 Block readBlock(schema::Block::Reader r)
@@ -428,6 +448,7 @@ Block readBlock(schema::Block::Reader r)
 
     for (const auto shape : shapes) {
         block.shapes().push_back(readShape(shape));
+        block.shapes().back().setId(shape.getId());
     }
     for (const auto inst : instances) {
         Instance instance(inst.getCellName().cStr(), readTransform(inst.getTransform()));
@@ -435,10 +456,12 @@ Block readBlock(schema::Block::Reader r)
             instance.setArray(inst.getColumns(), inst.getRows(), inst.getStepX(), inst.getStepY());
         }
         instance.properties() = readProperties(inst.getProperties());
+        instance.setId(inst.getId());
         block.instances().push_back(std::move(instance));
     }
     for (const auto net : nets) {
         Net n(net.getName().cStr(), fromSchemaSigType(net.getSigType()));
+        n.setId(net.getId());
         const auto terms = net.getTerms();
         n.terms().reserve(terms.size());
         for (const auto term : terms) {
@@ -446,6 +469,8 @@ Block readBlock(schema::Block::Reader r)
         }
         block.nets().push_back(std::move(n));
     }
+    block.setHighestId(r.getHighestId());
+    validateObjectIds(block);
     return block;
 }
 
@@ -490,6 +515,7 @@ void writeBlockShell(schema::Block::Builder b, const Block &block)
     b.initInstances(0);
     b.initNets(0);
     writeBox(b.initBbox(), block.bbox());
+    b.setHighestId(block.highestId());
 }
 
 template <typename ViewBuilder>
@@ -522,7 +548,7 @@ Block readViewTopology(ViewReader viewReader)
         return readBlock(blockReader);
     }
     if (compactBlockHasGeometry(compactReader)) {
-        return readCompactBlock(compactReader);
+        return readCompactBlock(compactReader, blockReader.getHighestId());
     }
     return readBlock(blockReader);
 }

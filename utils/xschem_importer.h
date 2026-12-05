@@ -2,6 +2,7 @@
 
 #include "database.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,11 @@ public:
         std::string libName = "xschem";
         std::string cellName; /*!< Empty = derive from file name. */
         bool updateExisting = true;
+        /*! Xschem library folders. When set, a schematic's instance symbols are read (embedded,
+         *  then as Xschem's abs_sym_path finds them in these folders and the schematic's folder)
+         *  and pins lying on a wire become terms of its net; a symbol that is not found is an
+         *  error. Unset: symbols are not read and nets come from wires only. */
+        std::optional<std::vector<std::string>> libraryPath;
     };
 
     XschemImporter();

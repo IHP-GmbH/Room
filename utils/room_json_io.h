@@ -20,13 +20,14 @@ public:
         std::string message;
     };
 
-    /*! Export one schematic or symbol cell view to a JSON file (any path, often ``*.room``). */
-    static Result exportToFile(const Database &db,
+    /*! Export one schematic or symbol cell view to a JSON file (any path, often ``*.room``).
+     *  Saving back to the file `db` was loaded from is refused if that file changed since. */
+    static Result exportToFile(Database &db,
                                const std::string &cellName,
                                ViewType view,
                                const std::string &jsonPath);
 
-    /*! Import JSON into a Database (single cell, schematic or symbol). */
+    /*! Import JSON into a Database (single cell, schematic or symbol); records the file's revision. */
     static Result importFromFile(const std::string &jsonPath, Database &dbOut);
 
     /*! Convenience: load binary .room, write JSON (infers view from file when possible). */
