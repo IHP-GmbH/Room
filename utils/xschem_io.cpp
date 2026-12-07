@@ -3661,12 +3661,36 @@ std::vector<Record> collectRecords(const Cell &cell, const CellContent &content)
 
 std::string exactNumber(double value)
 {
+    // libstdc++ before GCC 11 implements std::to_chars only for integers (RHEL8 / Rocky8 /
+    // Qt MinGW 8.1). Prefer to_chars where doubles work; otherwise shortest classic-locale
+    // text that strtodC reads back as the same value.
+#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ < 11)
+    if (!std::isfinite(value)) {
+        throw std::runtime_error("Cannot format Xschem number");
+    }
+    for (int prec = 1; prec <= std::numeric_limits<double>::max_digits10; ++prec) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::defaultfloat << std::setprecision(prec) << value;
+        const std::string text = out.str();
+        char *end = nullptr;
+        const double back = strtodC(text.c_str(), &end);
+        if (end && *end == '\0' && back == value) {
+            return text;
+        }
+    }
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::defaultfloat << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
+    return out.str();
+#else
     char buffer[64];
     const auto [end, status] = std::to_chars(buffer, buffer + sizeof buffer, value);
     if (status != std::errc()) {
         throw std::runtime_error("Cannot format Xschem number");
     }
     return std::string(buffer, end);
+#endif
 }
 
 std::string formatRecord(const Record &r)
