@@ -6,6 +6,7 @@
 #include "compact_codec.h"
 
 #include "enums.h"
+#include "object_ids.h"
 #include "varint_codec.h"
 
 #include <design.capnp.h>
@@ -15,13 +16,28 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iomanip>
+#include <locale>
 #include <map>
 #include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace room {
 namespace {
+
+// Writes `value` as std::to_string does (printf "%f", six decimals) but with a '.' in every
+// locale; std::to_string follows the process locale.
+std::string sixDecimals(double value)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(6) << value;
+    return out.str();
+}
 
 schema::Orient toSchemaOrient(Orient o)
 {
@@ -81,6 +97,7 @@ struct RawRect {
     std::int64_t urx = 0;
     std::int64_t ury = 0;
     std::vector<Property> properties;
+    std::uint64_t id = 0;
 };
 
 struct RectArraySpec {
@@ -97,6 +114,7 @@ struct RectArraySpec {
     std::vector<Property> properties;
     bool propertiesStored = false;
     bool memberProperties = true;
+    std::vector<std::uint64_t> ids; // per member in decode order (rows, then columns); empty = all 0
 };
 
 struct RectGroupSpec {
@@ -106,6 +124,7 @@ struct RectGroupSpec {
     std::vector<std::int64_t> lly;
     std::vector<std::vector<Property>> propertiesPerPlacement;
     bool memberProperties = true;
+    std::vector<std::uint64_t> ids; // per placement; empty = all 0
 };
 
 struct PolygonRepeatSpec {
@@ -121,6 +140,7 @@ struct PolygonRepeatSpec {
     std::int64_t colY = 0;
     std::int64_t rowX = 0;
     bool memberProperties = true;
+    std::vector<std::uint64_t> ids; // per placement in decode order; empty = all 0
 };
 
 struct PathRepeatSpec {
@@ -140,6 +160,7 @@ struct PathRepeatSpec {
     std::int64_t colY = 0;
     std::int64_t rowX = 0;
     bool memberProperties = true;
+    std::vector<std::uint64_t> ids; // per placement in decode order; empty = all 0
 };
 
 struct PendingPath {
@@ -149,6 +170,13 @@ struct PendingPath {
     bool round = false;
     std::vector<Point> points;
     std::vector<Property> properties;
+    std::uint64_t id = 0;
+};
+
+struct PendingPolygon {
+    std::vector<Point> points;
+    std::vector<Property> properties;
+    std::uint64_t id = 0;
 };
 
 struct LayerBucket {
@@ -172,6 +200,11 @@ struct LayerBucket {
     std::vector<RectGroupSpec> rectGroups;
     std::vector<PolygonRepeatSpec> polygonRepeats;
     std::vector<PathRepeatSpec> pathRepeats;
+    // Object ids of loose rects, polygons, paths and texts, parallel to their lists.
+    std::vector<std::uint64_t> rectIds;
+    std::vector<std::uint64_t> polygonIds;
+    std::vector<std::uint64_t> pathIds;
+    std::vector<std::uint64_t> textIds;
 };
 
 void appendShapeProperties(LayerBucket &bucket, const std::vector<Property> &properties)
@@ -300,6 +333,15 @@ bool tryExtractRectArray(std::vector<RawRect> &rects, RectArraySpec &arrayOut)
         }
     }
 
+    // One rectangle per grid point: with every rectangle on the grid and columns * rows of
+    // them, distinct positions cover the grid. Repeated positions are not a grid.
+    std::map<std::pair<std::int64_t, std::int64_t>, std::uint64_t> idAt;
+    for (const RawRect &rect : rects) {
+        if (!idAt.emplace(std::make_pair(rect.llx, rect.lly), rect.id).second) {
+            return false;
+        }
+    }
+
     arrayOut.originLlx = xVals[0];
     arrayOut.originLly = yVals[0];
     arrayOut.width = width;
@@ -309,6 +351,11 @@ bool tryExtractRectArray(std::vector<RawRect> &rects, RectArraySpec &arrayOut)
     arrayOut.stepX = stepX;
     arrayOut.stepY = stepY;
     arrayOut.properties = refProps;
+    for (std::size_t row = 0; row < rows; ++row) {
+        for (std::size_t col = 0; col < columns; ++col) {
+            arrayOut.ids.push_back(idAt.at({xVals[col], yVals[row]}));
+        }
+    }
     rects.clear();
     return true;
 }
@@ -350,6 +397,7 @@ void optimizeRectangles(std::vector<RawRect> &rects, LayerBucket &bucket)
                 for (const RawRect &rect : sameProps) {
                     groupSpec.llx.push_back(rect.llx);
                     groupSpec.lly.push_back(rect.lly);
+                    groupSpec.ids.push_back(rect.id);
                 }
                 groupSpec.propertiesPerPlacement.assign(sameProps.size(), sameProps.front().properties);
                 bucket.rectGroups.push_back(std::move(groupSpec));
@@ -367,6 +415,7 @@ void optimizeRectangles(std::vector<RawRect> &rects, LayerBucket &bucket)
         bucket.rectCoords.push_back(rect.urx);
         bucket.rectCoords.push_back(rect.ury);
         appendShapeProperties(bucket, rect.properties);
+        bucket.rectIds.push_back(rect.id);
     }
     rects.clear();
 }
@@ -399,29 +448,31 @@ std::vector<std::int64_t> translationKey(const std::vector<std::int64_t> &deltas
 }
 
 void storeLoosePolygon(LayerBucket &bucket, const std::vector<Point> &points, const std::vector<std::int64_t> &deltas,
-                       const std::vector<Property> &properties)
+                       const std::vector<Property> &properties, std::uint64_t id)
 {
     bucket.polygonVertexCounts.push_back(static_cast<std::uint32_t>(points.size()));
     bucket.polygonDeltas.insert(bucket.polygonDeltas.end(), deltas.begin(), deltas.end());
     appendShapeProperties(bucket, properties);
+    bucket.polygonIds.push_back(id);
 }
 
-void optimizePolygons(std::vector<std::pair<std::vector<Point>, std::vector<Property>>> &polygons,
-                      LayerBucket &bucket)
+void optimizePolygons(std::vector<PendingPolygon> &polygons, LayerBucket &bucket)
 {
     struct Entry {
         std::vector<Point> points;
         std::vector<Property> properties;
         std::vector<std::int64_t> deltas;
+        std::uint64_t id = 0;
     };
 
     std::unordered_map<DeltaKey, std::vector<Entry>, DeltaKeyHash> groups;
     for (auto &polygon : polygons) {
         Entry entry;
-        entry.points = std::move(polygon.first);
-        entry.properties = std::move(polygon.second);
+        entry.points = std::move(polygon.points);
+        entry.properties = std::move(polygon.properties);
+        entry.id = polygon.id;
         if (entry.points.empty()) {
-            storeLoosePolygon(bucket, entry.points, entry.deltas, entry.properties);
+            storeLoosePolygon(bucket, entry.points, entry.deltas, entry.properties, entry.id);
             continue;
         }
         appendDeltaEncoded(entry.deltas, entry.points);
@@ -445,18 +496,20 @@ void optimizePolygons(std::vector<std::pair<std::vector<Point>, std::vector<Prop
                 for (const Entry &item : items) {
                     repeat.originX.push_back(item.points[0].x);
                     repeat.originY.push_back(item.points[0].y);
+                    repeat.ids.push_back(item.id);
                 }
                 bucket.polygonRepeats.push_back(std::move(repeat));
                 continue;
             }
-            storeLoosePolygon(bucket, items[0].points, items[0].deltas, items[0].properties);
+            storeLoosePolygon(bucket, items[0].points, items[0].deltas, items[0].properties, items[0].id);
         }
     }
 }
 
 void storeLoosePath(LayerBucket &bucket, const std::uint32_t width, const std::int32_t bgnExt,
                     const std::int32_t endExt, const bool round, const std::vector<Point> &points,
-                    const std::vector<std::int64_t> &deltas, const std::vector<Property> &properties)
+                    const std::vector<std::int64_t> &deltas, const std::vector<Property> &properties,
+                    std::uint64_t id)
 {
     bucket.pathWidths.push_back(width);
     bucket.pathBgnExt.push_back(bgnExt);
@@ -465,6 +518,7 @@ void storeLoosePath(LayerBucket &bucket, const std::uint32_t width, const std::i
     bucket.pathVertexCounts.push_back(static_cast<std::uint32_t>(points.size()));
     bucket.pathDeltas.insert(bucket.pathDeltas.end(), deltas.begin(), deltas.end());
     appendShapeProperties(bucket, properties);
+    bucket.pathIds.push_back(id);
 }
 
 void optimizePaths(std::vector<PendingPath> &paths, LayerBucket &bucket)
@@ -477,6 +531,7 @@ void optimizePaths(std::vector<PendingPath> &paths, LayerBucket &bucket)
         std::vector<Point> points;
         std::vector<Property> properties;
         std::vector<std::int64_t> deltas;
+        std::uint64_t id = 0;
     };
 
     std::unordered_map<DeltaKey, std::vector<Entry>, DeltaKeyHash> groups;
@@ -488,9 +543,10 @@ void optimizePaths(std::vector<PendingPath> &paths, LayerBucket &bucket)
         entry.round = path.round;
         entry.points = std::move(path.points);
         entry.properties = std::move(path.properties);
+        entry.id = path.id;
         if (entry.points.empty()) {
             storeLoosePath(bucket, entry.width, entry.bgnExt, entry.endExt, entry.round, entry.points, entry.deltas,
-                           entry.properties);
+                           entry.properties, entry.id);
             continue;
         }
         appendDeltaEncoded(entry.deltas, entry.points);
@@ -523,13 +579,14 @@ void optimizePaths(std::vector<PendingPath> &paths, LayerBucket &bucket)
                 for (const Entry &item : items) {
                     repeat.originX.push_back(item.points[0].x);
                     repeat.originY.push_back(item.points[0].y);
+                    repeat.ids.push_back(item.id);
                 }
                 bucket.pathRepeats.push_back(std::move(repeat));
                 continue;
             }
             const Entry &item = items[0];
             storeLoosePath(bucket, item.width, item.bgnExt, item.endExt, item.round, item.points, item.deltas,
-                           item.properties);
+                           item.properties, item.id);
         }
     }
 }
@@ -538,7 +595,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
 {
     std::map<std::uint32_t, LayerBucket> buckets;
     std::map<std::uint32_t, std::vector<RawRect>> pendingRects;
-    std::map<std::uint32_t, std::vector<std::pair<std::vector<Point>, std::vector<Property>>>> pendingPolygons;
+    std::map<std::uint32_t, std::vector<PendingPolygon>> pendingPolygons;
     std::map<std::uint32_t, std::vector<PendingPath>> pendingPaths;
 
     for (const Shape &shape : block.shapes()) {
@@ -586,7 +643,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
                 break;
             }
             pendingRects[rect.layerId].push_back(
-                RawRect{rect.box.llx, rect.box.lly, rect.box.urx, rect.box.ury, shape.properties()});
+                RawRect{rect.box.llx, rect.box.lly, rect.box.urx, rect.box.ury, shape.properties(), shape.id()});
             break;
         }
         case Shape::Type::Polygon: {
@@ -628,7 +685,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
                 bucket.polygonRepeats.push_back(std::move(repeat));
                 break;
             }
-            pendingPolygons[polygon.layerId].emplace_back(polygon.points, shape.properties());
+            pendingPolygons[polygon.layerId].push_back(PendingPolygon{polygon.points, shape.properties(), shape.id()});
             break;
         }
         case Shape::Type::Path: {
@@ -685,6 +742,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
             pending.round = path.round;
             pending.points = path.points;
             pending.properties = shape.properties();
+            pending.id = shape.id();
             pendingPaths[path.layerId].push_back(std::move(pending));
             break;
         }
@@ -697,6 +755,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
             bucket.textHeights.push_back(text.height);
             bucket.texts.push_back(text.text);
             appendShapeProperties(bucket, shape.properties());
+            bucket.textIds.push_back(shape.id());
             break;
         }
         case Shape::Type::Arc: {
@@ -721,13 +780,14 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
             props.push_back({"geometry", "arc"});
             props.push_back({"arc.centerX", std::to_string(arc.center.x)});
             props.push_back({"arc.centerY", std::to_string(arc.center.y)});
-            props.push_back({"arc.radius", std::to_string(arc.radius)});
-            props.push_back({"arc.startAngle", std::to_string(arc.startAngle)});
-            props.push_back({"arc.endAngle", std::to_string(arc.endAngle)});
+            props.push_back({"arc.radius", sixDecimals(arc.radius)});
+            props.push_back({"arc.startAngle", sixDecimals(arc.startAngle)});
+            props.push_back({"arc.endAngle", sixDecimals(arc.endAngle)});
             PendingPath pending;
             pending.width = arc.width;
             pending.points = std::move(points);
             pending.properties = std::move(props);
+            pending.id = shape.id();
             pendingPaths[arc.layerId].push_back(std::move(pending));
             break;
         }
@@ -746,6 +806,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
                 bucket.rectCoords.push_back(rect.urx);
                 bucket.rectCoords.push_back(rect.ury);
                 appendShapeProperties(bucket, rect.properties);
+                bucket.rectIds.push_back(rect.id);
             }
             pendingRects[layerId].clear();
         }
@@ -772,9 +833,10 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
         } else {
             for (auto &polygon : pendingPolygons[layerId]) {
                 bucket.polygonVertexCounts.push_back(
-                    static_cast<std::uint32_t>(polygon.first.size()));
-                appendDeltaEncoded(bucket.polygonDeltas, polygon.first);
-                appendShapeProperties(bucket, polygon.second);
+                    static_cast<std::uint32_t>(polygon.points.size()));
+                appendDeltaEncoded(bucket.polygonDeltas, polygon.points);
+                appendShapeProperties(bucket, polygon.properties);
+                bucket.polygonIds.push_back(polygon.id);
             }
             pendingPolygons[layerId].clear();
         }
@@ -797,6 +859,7 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
                 bucket.pathVertexCounts.push_back(static_cast<std::uint32_t>(path.points.size()));
                 appendDeltaEncoded(bucket.pathDeltas, path.points);
                 appendShapeProperties(bucket, path.properties);
+                bucket.pathIds.push_back(path.id);
             }
             pendingPaths[layerId].clear();
         }
@@ -905,9 +968,41 @@ std::vector<std::int64_t> readDeltaOrList(Packed packed, List list)
     return out;
 }
 
+// Shape ids in the order readLayerBucket emits shapes: loose rects, rect arrays (rows, then
+// columns), rect groups, loose polygons, polygon repeats, loose paths, path repeats, texts.
+// Written only when an id is set; UInt64 ids are packed as Int64 bits.
+void writeShapeIds(schema::CompactLayerShapes::Builder builder, const LayerBucket &bucket)
+{
+    std::vector<std::int64_t> ids(bucket.rectIds.begin(), bucket.rectIds.end());
+    const auto members = [&](const std::vector<std::uint64_t> &memberIds, std::uint64_t count) {
+        if (memberIds.empty()) {
+            ids.insert(ids.end(), count, 0);
+        } else {
+            ids.insert(ids.end(), memberIds.begin(), memberIds.end());
+        }
+    };
+    const auto repeatCount = [](const auto &repeat) -> std::uint64_t {
+        const bool grid = repeat.columns > 1 || repeat.rows > 1;
+        return grid ? std::uint64_t(repeat.columns) * repeat.rows : repeat.originX.size();
+    };
+    for (const RectArraySpec &spec : bucket.rectArrays) members(spec.ids, std::uint64_t(spec.columns) * spec.rows);
+    for (const RectGroupSpec &spec : bucket.rectGroups) members(spec.ids, spec.llx.size());
+    ids.insert(ids.end(), bucket.polygonIds.begin(), bucket.polygonIds.end());
+    for (const PolygonRepeatSpec &spec : bucket.polygonRepeats) members(spec.ids, repeatCount(spec));
+    ids.insert(ids.end(), bucket.pathIds.begin(), bucket.pathIds.end());
+    for (const PathRepeatSpec &spec : bucket.pathRepeats) members(spec.ids, repeatCount(spec));
+    ids.insert(ids.end(), bucket.textIds.begin(), bucket.textIds.end());
+    if (std::none_of(ids.begin(), ids.end(), [](std::int64_t id) { return id != 0; })) {
+        return;
+    }
+    const std::vector<std::uint8_t> packed = encodeDeltaPacked(ids);
+    builder.setShapeIdsPacked(capnp::Data::Reader(packed.data(), packed.size()));
+}
+
 void writeLayerBucket(schema::CompactLayerShapes::Builder builder, const LayerBucket &bucket)
 {
     builder.setLayerId(bucket.layerId);
+    writeShapeIds(builder, bucket);
 
     writePackedRectCoords(builder, bucket.rectCoords);
 
@@ -1492,6 +1587,7 @@ void readLayerBucket(schema::CompactLayerShapes::Reader reader, Emit &&emit,
 void writeCompactBlock(schema::CompactBlock::Builder builder, const Block &block,
                        bool detectRepetition)
 {
+    validateObjectIds(block);
     const auto buckets = bucketShapes(block, detectRepetition);
     auto layers = builder.initLayerShapes(buckets.size());
     std::size_t layerIndex = 0;
@@ -1538,12 +1634,14 @@ void writeCompactBlock(schema::CompactBlock::Builder builder, const Block &block
             props[pi].setName(inst.properties()[pi].name);
             props[pi].setValue(inst.properties()[pi].value);
         }
+        ib.setId(inst.id());
     }
 
     auto nets = builder.initNets(block.nets().size());
     for (std::size_t i = 0; i < block.nets().size(); ++i) {
         const auto &net = block.nets()[i];
         auto nb = nets[i];
+        nb.setId(net.id());
         nb.setName(net.name());
         nb.setSigType(toSchemaSigType(net.sigType()));
         auto terms = nb.initTerms(net.terms().size());
@@ -1563,11 +1661,37 @@ void writeCompactBlock(schema::CompactBlock::Builder builder, const Block &block
     bbox.setUry(block.bbox().ury);
 }
 
-Block readCompactBlock(schema::CompactBlock::Reader reader)
+// Decodes one layer and gives each shape its id from shapeIdsPacked.
+template <typename Emit>
+void readLayerShapesWithIds(schema::CompactLayerShapes::Reader layer, Emit &&emit)
+{
+    const auto packed = layer.getShapeIdsPacked();
+    if (packed.size() == 0) {
+        readLayerBucket(layer, emit);
+        return;
+    }
+    // A truncated or over-long varint drops values, so a damaged list fails the count checks.
+    const std::vector<std::int64_t> ids =
+        decodeDeltaPacked(reinterpret_cast<const std::uint8_t *>(packed.begin()), packed.size());
+    std::size_t decoded = 0;
+    readLayerBucket(layer, [&](Shape shape) {
+        if (decoded >= ids.size()) {
+            throw std::runtime_error("Compact layer has more shapes than shape ids");
+        }
+        shape.setId(static_cast<std::uint64_t>(ids[decoded++]));
+        emit(std::move(shape));
+    });
+    if (decoded != ids.size()) {
+        throw std::runtime_error("Compact layer has fewer shapes than shape ids");
+    }
+}
+
+Block readCompactBlock(schema::CompactBlock::Reader reader, std::uint64_t highestId)
 {
     Block block;
+    block.setHighestId(highestId);
     for (const auto layer : reader.getLayerShapes()) {
-        readLayerBucket(layer, [&](Shape shape) { block.shapes().push_back(std::move(shape)); });
+        readLayerShapesWithIds(layer, [&](Shape shape) { block.shapes().push_back(std::move(shape)); });
     }
 
     for (const auto inst : reader.getInstances()) {
@@ -1595,11 +1719,13 @@ Block readCompactBlock(schema::CompactBlock::Reader reader)
         for (const auto prop : inst.getProperties()) {
             instance.properties().push_back({prop.getName().cStr(), prop.getValue().cStr()});
         }
+        instance.setId(inst.getId());
         block.instances().push_back(std::move(instance));
     }
 
     for (const auto net : reader.getNets()) {
         Net n(net.getName().cStr(), fromSchemaSigType(net.getSigType()));
+        n.setId(net.getId());
         for (const auto term : net.getTerms()) {
             const auto position = term.getPosition();
             n.terms().emplace_back(term.getName().cStr(), term.getLayerId(),
@@ -1609,6 +1735,7 @@ Block readCompactBlock(schema::CompactBlock::Reader reader)
     }
 
     block.recomputeBBox();
+    validateObjectIds(block);
     return block;
 }
 
@@ -1617,6 +1744,29 @@ void visitCompactShapes(schema::CompactBlock::Reader reader, const std::function
 {
     for (const auto layer : reader.getLayerShapes()) {
         readLayerBucket(layer, [&](Shape shape) { emit(std::move(shape)); }, hooks);
+    }
+}
+
+void setCompactShapeIds(schema::CompactBlock::Builder builder, const std::vector<std::uint64_t> &ids)
+{
+    std::size_t offset = 0;
+    for (auto layer : builder.getLayerShapes()) {
+        std::size_t count = 0;
+        readLayerBucket(layer.asReader(), [&](Shape) { ++count; });
+        if (offset + count > ids.size()) {
+            throw std::runtime_error("Compact block has more shapes than ids given");
+        }
+        const std::vector<std::int64_t> layerIds(ids.begin() + offset, ids.begin() + offset + count);
+        offset += count;
+        if (std::none_of(layerIds.begin(), layerIds.end(), [](std::int64_t id) { return id != 0; })) {
+            layer.disownShapeIdsPacked();
+            continue;
+        }
+        const std::vector<std::uint8_t> packed = encodeDeltaPacked(layerIds);
+        layer.setShapeIdsPacked(capnp::Data::Reader(packed.data(), packed.size()));
+    }
+    if (offset != ids.size()) {
+        throw std::runtime_error("Compact block has fewer shapes than ids given");
     }
 }
 

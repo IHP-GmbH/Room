@@ -1,10 +1,13 @@
 #include "room_json_io.h"
 
+#include "object_ids.h"
 #include "room_paths.h"
 
+#include <kj/io.h>
+
 #include <cctype>
+#include <charconv>
 #include <cmath>
-#include <cstdio>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -23,7 +26,7 @@ struct JsonValue {
     Kind kind = Kind::Null;
     bool b = false;
     double n = 0.0;
-    std::string s;
+    std::string s; // string value, or the source text of a number (exact integer reads)
     std::vector<JsonValue> a;
     std::map<std::string, JsonValue> o;
 
@@ -320,8 +323,10 @@ private:
                 ++m_i;
             }
         }
-        const std::string slice = m_text.substr(start, m_i - start);
-        return JsonValue::number(std::stod(slice));
+        std::string slice = m_text.substr(start, m_i - start);
+        JsonValue value = JsonValue::number(std::stod(slice));
+        value.s = std::move(slice);
+        return value;
     }
 
     JsonValue parseBool()
@@ -616,6 +621,15 @@ void writeProperties(JsonWriter &w, const std::vector<Property> &props)
     w.endArray();
 }
 
+// Writes an object id under key; 0 (no id) is left out so files without ids stay unchanged.
+void writeObjectId(JsonWriter &w, const char *key, std::uint64_t id)
+{
+    if (id != 0) {
+        w.key(key);
+        w.valueUInt(id);
+    }
+}
+
 void writePoint(JsonWriter &w, const Point &p)
 {
     w.beginObject();
@@ -668,11 +682,13 @@ void writeBlock(JsonWriter &w, const Block &block)
     w.beginObject();
     w.key("bbox");
     writeBox(w, block.bbox());
+    writeObjectId(w, "highestId", block.highestId());
 
     w.key("shapes");
     w.beginArray();
     for (const Shape &sh : block.shapes()) {
         w.beginObject();
+        writeObjectId(w, "id", sh.id());
         switch (sh.type()) {
         case Shape::Type::Rect: {
             const auto *r = sh.rect();
@@ -756,6 +772,7 @@ void writeBlock(JsonWriter &w, const Block &block)
     w.beginArray();
     for (const Instance &inst : block.instances()) {
         w.beginObject();
+        writeObjectId(w, "id", inst.id());
         w.key("cellName");
         w.valueString(inst.cellName());
         w.key("transform");
@@ -778,6 +795,7 @@ void writeBlock(JsonWriter &w, const Block &block)
     w.beginArray();
     for (const Net &net : block.nets()) {
         w.beginObject();
+        writeObjectId(w, "id", net.id());
         w.key("name");
         w.valueString(net.name());
         w.key("sigType");
@@ -856,8 +874,25 @@ void readLayers(const JsonValue *arr, std::vector<LayerSpec> &layers)
     }
 }
 
+// Reads the object id under key: 0 when absent, otherwise a non-negative integer that fits 64 bits.
+std::uint64_t readObjectId(const JsonValue &obj, const char *key)
+{
+    const JsonValue *value = obj.get(key);
+    if (value == nullptr) {
+        return 0;
+    }
+    std::uint64_t id = 0;
+    const char *end = value->s.data() + value->s.size();
+    const auto [ptr, ec] = std::from_chars(value->s.data(), end, id);
+    if (!value->isNumber() || ec != std::errc() || ptr != end) {
+        throw std::runtime_error(std::string("Invalid ") + key + " '" + value->s + "': expected an integer from 0 to 2^64-1");
+    }
+    return id;
+}
+
 void readBlock(const JsonValue &blockObj, Block &block)
 {
+    block.setHighestId(readObjectId(blockObj, "highestId"));
     if (const JsonValue *bbox = blockObj.get("bbox")) {
         // bbox is recomputed after load; accept field for forward-compat.
         (void)readBox(*bbox);
@@ -878,6 +913,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                     }
                     Shape shape(d);
                     shape.properties() = readProperties(sh.get("properties"));
+                    shape.setId(readObjectId(sh, "id"));
                     block.shapes().push_back(std::move(shape));
                 } else if (type == "polygon") {
                     Shape::PolygonData d;
@@ -891,6 +927,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                     }
                     Shape shape(d);
                     shape.properties() = readProperties(sh.get("properties"));
+                    shape.setId(readObjectId(sh, "id"));
                     block.shapes().push_back(std::move(shape));
                 } else if (type == "path") {
                     Shape::PathData d;
@@ -905,6 +942,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                     }
                     Shape shape(d);
                     shape.properties() = readProperties(sh.get("properties"));
+                    shape.setId(readObjectId(sh, "id"));
                     block.shapes().push_back(std::move(shape));
                 } else if (type == "text") {
                     Shape::TextData d;
@@ -916,6 +954,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                     }
                     Shape shape(d);
                     shape.properties() = readProperties(sh.get("properties"));
+                    shape.setId(readObjectId(sh, "id"));
                     block.shapes().push_back(std::move(shape));
                 } else if (type == "arc") {
                     Shape::ArcData d;
@@ -929,6 +968,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                     }
                     Shape shape(d);
                     shape.properties() = readProperties(sh.get("properties"));
+                    shape.setId(readObjectId(sh, "id"));
                     block.shapes().push_back(std::move(shape));
                 }
             }
@@ -951,6 +991,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                 }
                 Instance obj(cellName, xf);
                 obj.properties() = readProperties(inst.get("properties"));
+                obj.setId(readObjectId(inst, "id"));
                 block.instances().push_back(std::move(obj));
             }
         }
@@ -965,6 +1006,7 @@ void readBlock(const JsonValue &blockObj, Block &block)
                 const std::string name = netVal.get("name") ? netVal.get("name")->asString() : std::string();
                 const SigType sig = sigTypeFromString(netVal.get("sigType") ? netVal.get("sigType")->asString() : "signal");
                 Net net(name, sig);
+                net.setId(readObjectId(netVal, "id"));
                 if (const JsonValue *terms = netVal.get("terms")) {
                     if (terms->isArray()) {
                         for (const JsonValue &termVal : terms->a) {
@@ -988,22 +1030,12 @@ void readBlock(const JsonValue &blockObj, Block &block)
     }
 
     block.recomputeBBox();
-}
-
-std::string readFile(const std::string &path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("Cannot open file: " + path);
-    }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
+    validateObjectIds(block);
 }
 
 } // namespace
 
-RoomJsonIo::Result RoomJsonIo::exportToFile(const Database &db,
+RoomJsonIo::Result RoomJsonIo::exportToFile(Database &db,
                                             const std::string &cellName,
                                             ViewType view,
                                             const std::string &jsonPath)
@@ -1025,12 +1057,15 @@ RoomJsonIo::Result RoomJsonIo::exportToFile(const Database &db,
         return result;
     }
 
-    std::ofstream out(jsonPath, std::ios::binary);
-    if (!out) {
-        result.message = "Cannot write: " + jsonPath;
+    // Refuse before writing, so a refused save leaves nothing behind.
+    try {
+        validateObjectIds(content->block());
+    } catch (const std::exception &ex) {
+        result.message = ex.what();
         return result;
     }
 
+    std::ostringstream out;
     JsonWriter w(out);
     w.beginObject();
     w.key("format");
@@ -1057,8 +1092,11 @@ RoomJsonIo::Result RoomJsonIo::exportToFile(const Database &db,
     w.endObject();
     out << '\n';
 
-    if (!out) {
-        result.message = "Write failed: " + jsonPath;
+    try {
+        const std::string json = out.str();
+        db.saveTrackedFile(jsonPath, [&](kj::OutputStream &file) { file.write(json.data(), json.size()); });
+    } catch (const std::exception &ex) {
+        result.message = ex.what();
         return result;
     }
     result.ok = true;
@@ -1070,7 +1108,9 @@ RoomJsonIo::Result RoomJsonIo::importFromFile(const std::string &jsonPath, Datab
 {
     Result result;
     try {
-        const std::string text = readFile(jsonPath);
+        Database db;
+        const std::vector<std::uint8_t> bytes = db.readTrackedFile(jsonPath);
+        const std::string text(bytes.begin(), bytes.end());
         JsonParser parser(text);
         const JsonValue root = parser.parse();
         if (!root.isObject()) {
@@ -1099,7 +1139,6 @@ RoomJsonIo::Result RoomJsonIo::importFromFile(const std::string &jsonPath, Datab
             return result;
         }
 
-        Database db;
         db.setGenerator(root.get("generator") ? root.get("generator")->asString("room_json_io") : "room_json_io");
         db.setTechnology(root.get("technology") ? root.get("technology")->asString() : std::string());
         db.lib().setName(root.get("lib") ? root.get("lib")->asString("default") : "default");
@@ -1273,21 +1312,7 @@ RoomJsonIo::Result RoomJsonIo::convertInPlaceToJson(const std::string &roomPath,
             result.message = roomPath;
             return result;
         }
-        const std::string tmp = roomPath + ".json.tmp";
-        result = roomFileToJson(roomPath, tmp, cellName);
-        if (!result.ok) {
-            std::remove(tmp.c_str());
-            return result;
-        }
-        std::remove(roomPath.c_str());
-        if (std::rename(tmp.c_str(), roomPath.c_str()) != 0) {
-            result.ok = false;
-            result.message = "Failed to replace " + roomPath + " with JSON";
-            return result;
-        }
-        result.ok = true;
-        result.message = roomPath;
-        return result;
+        return roomFileToJson(roomPath, roomPath, cellName);
     } catch (const std::exception &ex) {
         result.ok = false;
         result.message = ex.what();
@@ -1315,14 +1340,7 @@ RoomJsonIo::Result RoomJsonIo::convertInPlaceToBinary(const std::string &roomPat
             result.message = "JSON view is not schematic/symbol";
             return result;
         }
-        const std::string tmp = roomPath + ".bin.tmp";
-        db.saveToFile(tmp, view);
-        std::remove(roomPath.c_str());
-        if (std::rename(tmp.c_str(), roomPath.c_str()) != 0) {
-            result.ok = false;
-            result.message = "Failed to replace " + roomPath + " with binary ROOM";
-            return result;
-        }
+        db.saveToFile(roomPath, view);
         result.ok = true;
         result.message = roomPath;
         return result;

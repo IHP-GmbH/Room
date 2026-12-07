@@ -8,6 +8,8 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <set>
+#include <utility>
 #include <vector>
 
 int main()
@@ -107,7 +109,7 @@ int main()
                   << " origins " << movedPathOrigins << '\n';
         return 6;
     }
-    const room::Block rebuilt = room::readCompactBlock(written);
+    const room::Block rebuilt = room::readCompactBlock(written, 0);
 
     if (rebuilt.shapes().size() != block.shapes().size()) {
         std::cerr << "shape count mismatch: " << rebuilt.shapes().size() << " vs " << block.shapes().size() << '\n';
@@ -162,11 +164,35 @@ int main()
     const std::vector<std::uint8_t> raw = room::decodeRoomFileBytes(framed.data(), framed.size());
     capnp::FlatArrayMessageReader decoded(
         kj::arrayPtr(reinterpret_cast<const capnp::word *>(raw.data()), raw.size() / sizeof(capnp::word)));
-    const room::Block fromFrame = room::readCompactBlock(decoded.getRoot<room::schema::CompactBlock>());
+    const room::Block fromFrame = room::readCompactBlock(decoded.getRoot<room::schema::CompactBlock>(), 0);
     if (fromFrame.shapes().size() != block.shapes().size() || fromFrame.instances().size() != 1 ||
         fromFrame.instances()[0].offsets().size() != 3) {
         std::cerr << "streaming ROOMZ frame did not round-trip\n";
         return 10;
+    }
+
+    // Four equal rectangles with a repeated position are no 2x2 grid: none is lost or invented.
+    room::Block repeated;
+    for (const auto &[x, y] : {std::pair{0, 0}, {0, 0}, {500, 0}, {500, 300}}) {
+        room::Shape::RectData data;
+        data.layerId = 1;
+        data.box = room::Box{x, y, x + 100, y + 200};
+        repeated.shapes().emplace_back(data);
+    }
+    capnp::MallocMessageBuilder repeatedMessage;
+    room::writeCompactBlock(repeatedMessage.initRoot<room::schema::CompactBlock>(), repeated);
+    const room::Block repeatedBack =
+        room::readCompactBlock(repeatedMessage.getRoot<room::schema::CompactBlock>().asReader(), 0);
+    const auto corners = [](const room::Block &b) {
+        std::multiset<std::pair<std::int64_t, std::int64_t>> out;
+        for (const room::Shape &shape : b.shapes()) {
+            out.emplace(shape.rect()->box.llx, shape.rect()->box.lly);
+        }
+        return out;
+    };
+    if (corners(repeatedBack) != corners(repeated)) {
+        std::cerr << "rectangles on a repeated position came back as a different grid\n";
+        return 11;
     }
 
     std::cout << "compact repetition unit OK (" << rebuilt.shapes().size() << " shapes)\n";

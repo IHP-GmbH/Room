@@ -7,7 +7,8 @@ namespace {
 
 std::uint64_t zigzagEncode(std::int64_t value)
 {
-    return static_cast<std::uint64_t>((value << 1) ^ (value >> 63));
+    // Shifted as unsigned: shifting a negative signed value left is undefined before C++20.
+    return (static_cast<std::uint64_t>(value) << 1) ^ static_cast<std::uint64_t>(value >> 63);
 }
 
 std::int64_t zigzagDecode(std::uint64_t value)
@@ -77,7 +78,8 @@ std::vector<std::uint8_t> encodeDeltaPacked(const std::vector<std::int64_t> &val
     deltas.reserve(values.size());
     std::int64_t previous = 0;
     for (const std::int64_t value : values) {
-        deltas.push_back(value - previous);
+        // Wraps instead of overflowing, so any two Int64 values (or UInt64 ids) round-trip.
+        deltas.push_back(static_cast<std::int64_t>(static_cast<std::uint64_t>(value) - static_cast<std::uint64_t>(previous)));
         previous = value;
     }
     return encodeVarint64(deltas);
@@ -90,7 +92,7 @@ std::vector<std::int64_t> decodeDeltaPacked(const std::uint8_t *data, std::size_
     out.reserve(deltas.size());
     std::int64_t absolute = 0;
     for (const std::int64_t delta : deltas) {
-        absolute += delta;
+        absolute = static_cast<std::int64_t>(static_cast<std::uint64_t>(absolute) + static_cast<std::uint64_t>(delta));
         out.push_back(absolute);
     }
     return out;

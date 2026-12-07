@@ -16,6 +16,7 @@
 #include "property.h"
 #include "pulse_params.h"
 #include "shape.h"
+#include "xschem_format.h"
 #include "xschem_io.h"
 
 #include <cmath>
@@ -1040,13 +1041,13 @@ bool appendQucsArcFromProperties(std::vector<std::string> &lines, const std::vec
     Shape::ArcData arc;
     arc.radius = 1.0;
     if (const std::string *radius = findProperty(props, "arc.radius")) {
-        arc.radius = std::stod(*radius);
+        arc.radius = xschem::storedNumberC(*radius);
     }
     if (const std::string *start = findProperty(props, "arc.startAngle")) {
-        arc.startAngle = std::stod(*start);
+        arc.startAngle = xschem::storedNumberC(*start);
     }
     if (const std::string *end = findProperty(props, "arc.endAngle")) {
-        arc.endAngle = std::stod(*end);
+        arc.endAngle = xschem::storedNumberC(*end);
     }
     if (const std::string *cx = findProperty(props, "arc.centerX")) {
         arc.center.x = std::stoll(*cx);

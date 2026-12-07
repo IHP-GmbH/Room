@@ -5,6 +5,7 @@
 #include "shape.h"
 #include "types.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace room {
@@ -30,11 +31,16 @@ public:
 
     static Box                                          computeBBox(const Block &block);
 
+    /// Largest object id ever given in this block, deleted objects included; see object_ids.h.
+    std::uint64_t                                       highestId() const { return m_highestId; }
+    void                                                setHighestId(std::uint64_t id) { m_highestId = id; }
+
 private:
     std::vector<Shape>                                  m_shapes;
     std::vector<Instance>                               m_instances;
     std::vector<Net>                                    m_nets;
     Box                                                 m_bbox;
+    std::uint64_t                                       m_highestId = 0;
 };
 
 } // namespace room

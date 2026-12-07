@@ -2,6 +2,7 @@
 
 #include "types.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace room {
@@ -83,6 +84,10 @@ public:
     std::vector<Property> &                             properties() { return m_properties; }
     const std::vector<Property> &                       properties() const { return m_properties; }
 
+    /// Object id, unique per block across shapes, instances and nets; 0 = unassigned (object_ids.h).
+    std::uint64_t                                       id() const { return m_id; }
+    void                                                setId(std::uint64_t id) { m_id = id; }
+
 private:
     Type                                                m_type;
     RectData                                            m_rect;
@@ -91,6 +96,7 @@ private:
     TextData                                            m_text;
     ArcData                                             m_arc;
     std::vector<Property>                               m_properties;
+    std::uint64_t                                       m_id = 0;
 };
 
 } // namespace room

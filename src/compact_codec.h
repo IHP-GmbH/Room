@@ -110,11 +110,18 @@ void writeCompactBlock(schema::CompactBlock::Builder builder, const Block &block
                        bool detectRepetition = true);
 
 /*!****************************************************************************************
- * \brief Decodes a CompactBlock into an in-memory Block.
- * \param reader   CompactBlock reader from disk.
- * \return         Reconstructed block with shapes, instances, and nets.
+ * \brief Decodes a CompactBlock into an in-memory Block and validates its object ids.
+ * \param reader     CompactBlock reader from disk.
+ * \param highestId  Block::highestId(), kept in the view's verbose block shell; 0 = unknown.
+ * \return           Reconstructed block with shapes, instances, and nets.
  *****************************************************************************************/
-Block readCompactBlock(schema::CompactBlock::Reader reader);
+Block readCompactBlock(schema::CompactBlock::Reader reader, std::uint64_t highestId);
+
+/*!****************************************************************************************
+ * \brief Replaces the shape ids of a written compact block, one per shape in the order
+ *        readCompactBlock emits them. Throws when the count differs from the block's shapes.
+ *****************************************************************************************/
+void setCompactShapeIds(schema::CompactBlock::Builder builder, const std::vector<std::uint64_t> &ids);
 
 /*!****************************************************************************************
  * \brief Returns true if the compact block carries geometry or hierarchy.
@@ -125,6 +132,8 @@ bool compactBlockHasGeometry(schema::CompactBlock::Reader reader);
 
 /*!****************************************************************************************
  * \brief Yields compact shapes one at a time, without storing the block.
+ *
+ * Shapes carry no object ids.
  * \param reader  CompactBlock reader from disk.
  * \param emit    Called once per decoded shape. The shape is not retained.
  *****************************************************************************************/

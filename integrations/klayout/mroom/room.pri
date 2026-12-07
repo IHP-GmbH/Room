@@ -37,11 +37,13 @@ SOURCES += \
   $$CORE_SRC/lib.cpp \
   $$CORE_SRC/lib_index.cpp \
   $$CORE_SRC/database.cpp \
+  $$CORE_SRC/safe_save.cpp \
   $$CORE_SRC/file_summary.cpp \
   $$CORE_SRC/serialization.cpp \
   $$CORE_SRC/mapped_file.cpp \
   $$CORE_SRC/room_file_io.cpp \
   $$CORE_SRC/compact_codec.cpp \
+  $$CORE_SRC/object_ids.cpp \
   $$CORE_SRC/varint_codec.cpp \
   $$COMMONDB_ROOT/utils/oas_geometry.cpp \
   $$COMMONDB_ROOT/utils/oas_reader.cpp \

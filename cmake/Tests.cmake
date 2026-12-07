@@ -8,6 +8,14 @@ if(ROOM_BUILD_TESTS)
     set(_sg13g2_gds "${CMAKE_SOURCE_DIR}/examples/gds_to_room/data/sg13g2_stdcell.gds")
     set(_ctest_out "${CMAKE_BINARY_DIR}/tests")
 
+    add_executable(safe_save_test tests/safe_save.cpp)
+    target_link_libraries(safe_save_test PRIVATE room_utils)
+    add_test(NAME safe_save COMMAND safe_save_test "${_ctest_out}/safe_save" "${_sample_gds}")
+
+    add_executable(object_ids_unit tests/object_ids_unit.cpp)
+    target_link_libraries(object_ids_unit PRIVATE room_utils room)
+    add_test(NAME object_ids_unit COMMAND object_ids_unit "${_ctest_out}/object_ids")
+
     add_executable(gds_room_roundtrip tests/gds_room_roundtrip.cpp)
     target_link_libraries(gds_room_roundtrip PRIVATE room_utils)
 
@@ -186,6 +194,64 @@ if(ROOM_BUILD_TESTS)
         LABELS "room;xschem"
         TIMEOUT 30
     )
+
+    set(_xschem_library "${CMAKE_SOURCE_DIR}/tests/fixtures/xschem_library")
+    add_executable(xschem_symbol_pins tests/xschem_symbol_pins.cpp)
+    target_link_libraries(xschem_symbol_pins PRIVATE room_utils)
+    add_test(
+        NAME xschem_symbol_pins
+        COMMAND xschem_symbol_pins "${_xschem_library}" "${_ctest_out}/xschem_symbol_pins"
+    )
+    set_tests_properties(xschem_symbol_pins PROPERTIES LABELS "room;xschem" TIMEOUT 30)
+
+    add_executable(xschem_locale tests/xschem_locale.cpp)
+    target_link_libraries(xschem_locale PRIVATE room_utils)
+    add_test(NAME xschem_locale COMMAND xschem_locale "${_xschem_library}")
+    set_tests_properties(xschem_locale PROPERTIES LABELS "room;xschem" TIMEOUT 30 SKIP_RETURN_CODE 77)
+
+    add_executable(xschem_wire_junctions tests/xschem_wire_junctions.cpp)
+    target_link_libraries(xschem_wire_junctions PRIVATE room_utils)
+    add_test(NAME xschem_wire_junctions
+             COMMAND xschem_wire_junctions "${_xschem_library}" "${_ctest_out}/xschem_wire_junctions")
+    set_tests_properties(xschem_wire_junctions PROPERTIES LABELS "room;xschem" TIMEOUT 30)
+
+    add_executable(xschem_roundtripped_sheet tests/xschem_roundtripped_sheet.cpp)
+    target_link_libraries(xschem_roundtripped_sheet PRIVATE room_utils)
+    add_test(NAME xschem_roundtripped_sheet COMMAND xschem_roundtripped_sheet "${_xschem_library}" "${_ctest_out}/xschem_roundtripped_sheet")
+    set_tests_properties(xschem_roundtripped_sheet PROPERTIES LABELS "room;xschem" TIMEOUT 30)
+
+    if(ROOM_BUILD_EXAMPLES)
+        if(WIN32)
+            set(_xschem_library_path "${_xschem_library}/devices\\;${_xschem_library}")
+        else()
+            set(_xschem_library_path "${_xschem_library}/devices:${_xschem_library}")
+        endif()
+        add_test(
+            NAME xschem_to_room_library_path
+            COMMAND xschem_to_room --library-path "${_xschem_library_path}"
+                    "${CMAKE_SOURCE_DIR}/examples/xschem_to_room/data/test.sch"
+                    "${_ctest_out}/xschem_to_room_library_path.schematic.room"
+        )
+        set_tests_properties(xschem_to_room_library_path PROPERTIES LABELS "room;xschem" TIMEOUT 30)
+        # An option after the files is refused, not taken as an output path.
+        add_test(
+            NAME xschem_to_room_library_path_after_input
+            COMMAND xschem_to_room "${CMAKE_SOURCE_DIR}/examples/xschem_to_room/data/test.sch"
+                    "${_ctest_out}/xschem_to_room_library_path_after_input.schematic.room"
+                    --library-path "${_xschem_library_path}"
+        )
+        set_tests_properties(xschem_to_room_library_path_after_input PROPERTIES
+            LABELS "room;xschem" TIMEOUT 30 WILL_FAIL TRUE)
+        # An empty XSCHEM_LIBRARY_PATH counts as not set: symbols are not read.
+        add_test(
+            NAME xschem_to_room_empty_library_path
+            COMMAND xschem_to_room
+                    "${CMAKE_SOURCE_DIR}/examples/xschem_to_room/data/test.sch"
+                    "${_ctest_out}/xschem_to_room_empty_library_path.schematic.room"
+        )
+        set_tests_properties(xschem_to_room_empty_library_path PROPERTIES
+            LABELS "room;xschem" TIMEOUT 30 ENVIRONMENT "XSCHEM_LIBRARY_PATH=")
+    endif()
 
     add_test(
         NAME room_file_sniff
