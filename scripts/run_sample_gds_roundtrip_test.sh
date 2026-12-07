@@ -14,7 +14,8 @@ if [[ -x "$BUILD/make_sample_gds.exe" ]]; then
   SAMPLE_GEN="$BUILD/make_sample_gds.exe"
 fi
 if [[ -x "$SAMPLE_GEN" ]]; then
-  echo "=== Generate testdata/sample.gds ==="
+  INPUT_GDS="$WORK_DIR/sample.gds"
+  echo "=== Generate $INPUT_GDS ==="
   "$SAMPLE_GEN" "$INPUT_GDS"
   echo
 fi
