@@ -4,7 +4,6 @@
 #include "lib.h"
 #include "safe_save.h"
 
-#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -70,8 +69,8 @@ private:
 
     /*! The file this Database was loaded from or last saved to, and its revision then. */
     struct Origin {
-        std::filesystem::path file;
-        FileRevision          revision;
+        std::string  file; ///< Absolute UTF-8 path from savedFile().
+        FileRevision revision;
     };
 
     std::string                                         m_version = "1.0";
