@@ -26,6 +26,7 @@
 #include <io.h>
 #include <windows.h>
 #else
+#include <climits>
 #include <dirent.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -491,14 +492,14 @@ std::string weaklyCanonical(const std::string &absolute)
     }
 
     std::string built = "/";
-    for (std::size_t n = 0; n < parts.size(); ++n) {
-        const std::string candidate = built == "/" ? "/" + parts[n] : built + "/" + parts[n];
+    for (const auto &part : parts) {
+        const std::string candidate = built == "/" ? "/" + part : built + "/" + part;
         char resolved[PATH_MAX];
-        if (n + 1 < parts.size() && realpath(candidate.c_str(), resolved)) {
+        // Resolve every existing component (including a final symlink) like weakly_canonical.
+        if (realpath(candidate.c_str(), resolved))
             built = resolved;
-        } else {
+        else
             built = candidate;
-        }
     }
     if (built.empty()) built = "/";
     return built;
