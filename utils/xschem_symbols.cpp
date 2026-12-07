@@ -4,16 +4,62 @@
 
 #include <algorithm>
 #include <cctype>
-#include <optional>
 #include <cstdlib>
-#include <filesystem>
+#include <optional>
 #include <regex>
 #include <stdexcept>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace room::xschem {
 namespace {
 
-namespace fs = std::filesystem;
+bool pathExists(const std::string &path)
+{
+#ifdef _WIN32
+    return _access(path.c_str(), 0) == 0;
+#else
+    return access(path.c_str(), F_OK) == 0;
+#endif
+}
+
+bool isRegularFile(const std::string &path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG;
+}
+
+bool isAbsolutePath(const std::string &path)
+{
+    if (path.empty()) return false;
+    if (path[0] == '/' || path[0] == '\\') return true;
+    return path.size() >= 3 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':' &&
+           (path[2] == '/' || path[2] == '\\');
+}
+
+std::string parentPath(std::string path)
+{
+    while (path.size() > 1 && (path.back() == '/' || path.back() == '\\')) path.pop_back();
+    const std::size_t slash = path.find_last_of("/\\");
+    if (slash == std::string::npos) return ".";
+    if (slash == 0) return path.substr(0, 1);
+    if (slash == 2 && path[1] == ':') return path.substr(0, 3);
+    return path.substr(0, slash);
+}
+
+std::string withSymExtension(std::string path)
+{
+    const std::size_t slash = path.find_last_of("/\\");
+    const std::size_t dot = path.find_last_of('.');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+        path.resize(dot);
+    return path + ".sym";
+}
 
 const std::string *attribute(const std::vector<Property> &props, const std::string &name)
 {
@@ -107,7 +153,7 @@ XschemSymbols::XschemSymbols(std::vector<std::string> libraryPath, std::string s
         folder = cleaned(folder);
         if (folder.find('|') != std::string::npos)
             throw std::runtime_error("XSCHEM_LIBRARY_PATH entry with a library alias is not supported: " + folder);
-        const bool exists = fs::exists(folder);
+        const bool exists = pathExists(folder);
         m_described += (m_described.empty() ? "" : std::string(1, pathSeparator)) + folder + (exists ? "" : " (missing)");
         if (exists) folders.push_back(std::move(folder));
     }
@@ -133,34 +179,32 @@ void XschemSymbols::addEmbedded(const std::string &reference, const std::vector<
 
 std::string XschemSymbols::path(const std::string &reference) const
 {
-    if (fs::path(reference).is_absolute() || (reference.size() >= 3 &&
-        std::isalpha(static_cast<unsigned char>(reference[0])) && reference[1] == ':' &&
-        (reference[2] == '/' || reference[2] == '\\'))) return reference;
+    if (isAbsolutePath(reference)) return reference;
     std::string name = cleaned(reference);
     bool relative = false;
     while (name.rfind("./", 0) == 0) { name.erase(0, 2); relative = true; }
     if (name.empty()) name = ".";
     if (name == ".") return m_schematicFolder;
     std::string folder = m_schematicFolder, rest = name;
-    while (rest.rfind("../", 0) == 0) { rest.erase(0, 3); relative = true; folder = fs::path(folder).parent_path().string(); }
-    if (rest == "..") return fs::path(folder).parent_path().string();
+    while (rest.rfind("../", 0) == 0) { rest.erase(0, 3); relative = true; folder = parentPath(folder); }
+    if (rest == "..") return parentPath(folder);
     // A ./ or ../ reference whose file, or at least folder, exists is taken as it is.
     if (relative) {
         const std::string candidate = folder + "/" + rest;
-        if (fs::exists(candidate) || fs::exists(fs::path(candidate).parent_path())) return candidate;
+        if (pathExists(candidate) || pathExists(parentPath(candidate))) return candidate;
     }
     for (std::string entry : m_libraryPath) {
         if (entry == ".") entry = m_schematicFolder;
         while (!entry.empty() && entry.back() == '/') entry.pop_back();
         const std::string candidate = entry + "/" + name;
-        if (fs::exists(candidate)) return candidate;
+        if (pathExists(candidate)) return candidate;
     }
     return m_schematicFolder + "/" + name;
 }
 
 std::string loadedReference(const std::string &reference, bool oldFormat)
 {
-    return oldFormat ? fs::path(reference).replace_extension(".sym").string() : reference;
+    return oldFormat ? withSymExtension(reference) : reference;
 }
 
 const XschemSymbol *XschemSymbols::find(const std::string &reference, bool oldFormat)
@@ -173,7 +217,7 @@ const XschemSymbol *XschemSymbols::find(const std::string &reference, bool oldFo
     auto [it, added] = m_loaded.try_emplace(name);
     if (added) {
         const std::string file = path(name);
-        if (fs::is_regular_file(file)) {
+        if (isRegularFile(file)) {
             std::vector<std::string> errors;
             const auto records = readRecords(file, errors);
             if (!errors.empty()) throw std::runtime_error(errors.front());
