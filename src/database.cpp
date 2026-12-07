@@ -48,9 +48,8 @@ void Database::saveToFile(const std::string &path, ViewType fileView, SaveOption
 
 void Database::saveTrackedFile(const std::string &path, const std::function<void(kj::OutputStream &)> &write)
 {
-    const std::filesystem::path file = savedFile(path);
-    // Compare native strings: MinGW GCC 8.1's path::operator== is broken with <string_view>.
-    const bool sameFile = m_origin && m_origin->file.native() == file.native();
+    const std::string file = savedFile(path);
+    const bool sameFile = m_origin && m_origin->file == file;
     try {
         m_origin = Origin{file, safeSave(path, write, sameFile ? std::optional(m_origin->revision) : std::nullopt)};
     } catch (const SavedWithError &e) {

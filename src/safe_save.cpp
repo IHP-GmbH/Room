@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include <kj/io.h>
 
@@ -25,6 +26,8 @@
 #include <io.h>
 #include <windows.h>
 #else
+#include <climits>
+#include <dirent.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -35,8 +38,6 @@
 
 namespace room {
 namespace {
-
-namespace fs = std::filesystem;
 
 [[noreturn]] void fail(const std::string &what)
 {
@@ -59,14 +60,46 @@ struct FileStatus {
     std::uint64_t links;
 };
 
-// Hidden siblings carry a marker no user picks: .<name>.room-lock, .<name>.room-safe-save-<pid>-<n>
-// and, on Windows, .<name>.room-backup.
-fs::path sibling(const fs::path &target, const std::string &suffix)
+bool isSlash(char c)
 {
-    return target.parent_path() / fs::u8path("." + target.filename().u8string() + suffix);
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
 }
 
-// Platform layer: everything below that differs between POSIX and Windows lives here.
+std::string joinPath(const std::string &dir, const std::string &name)
+{
+    if (dir.empty()) return name;
+    if (isSlash(dir.back())) return dir + name;
+#ifdef _WIN32
+    if (dir.size() == 2 && dir[1] == ':') return dir + "\\" + name;
+#endif
+    return dir +
+#ifdef _WIN32
+           "\\"
+#else
+           "/"
+#endif
+           + name;
+}
+
+std::string fileNameOf(const std::string &path)
+{
+    std::size_t i = path.size();
+    while (i > 0 && isSlash(path[i - 1])) --i;
+    const std::size_t end = i;
+    while (i > 0 && !isSlash(path[i - 1])) --i;
+    return path.substr(i, end - i);
+}
+
+// Hidden siblings: .<name>.room-lock, .<name>.room-safe-save-<pid>-<n>, .<name>.room-backup.
+std::string sibling(const std::string &target, const std::string &suffix)
+{
+    return joinPath(savedFileParent(target), "." + fileNameOf(target) + suffix);
+}
+
 #ifdef _WIN32
 using Pid = DWORD;
 
@@ -75,21 +108,44 @@ using Pid = DWORD;
     throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), what);
 }
 
-HANDLE osHandle(int fd) { return reinterpret_cast<HANDLE>(_get_osfhandle(fd)); }
-
-// Binary mode: text mode would turn every LF byte of a message into CRLF.
-int openFile(const fs::path &path, int flags)
+std::wstring utf8ToWide(const std::string &utf8)
 {
-    return _wopen(path.c_str(), flags | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+    if (utf8.empty()) return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(),
+                                           static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) failWindows("Decode UTF-8 path " + utf8);
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()),
+                            wide.data(), needed) != needed)
+        failWindows("Decode UTF-8 path " + utf8);
+    return wide;
 }
 
-bool writable(const fs::path &path) { return _waccess(path.c_str(), 2) == 0; }
+std::string wideToUtf8(const wchar_t *wide, int length = -1)
+{
+    if (!wide || (length == 0) || (length < 0 && !*wide)) return {};
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, wide, length, nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) failWindows("Encode UTF-8 path");
+    std::string utf8(static_cast<std::size_t>(needed), '\0');
+    if (WideCharToMultiByte(CP_UTF8, 0, wide, length, utf8.data(), needed, nullptr, nullptr) != needed)
+        failWindows("Encode UTF-8 path");
+    if (length < 0 && !utf8.empty() && utf8.back() == '\0') utf8.pop_back();
+    return utf8;
+}
 
-constexpr int noFollow = 0; // creating symlinks needs a privilege on Windows
+HANDLE osHandle(int fd) { return reinterpret_cast<HANDLE>(_get_osfhandle(fd)); }
+
+int openFile(const std::string &path, int flags)
+{
+    return _wopen(utf8ToWide(path).c_str(), flags | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+}
+
+bool writable(const std::string &path) { return _waccess(utf8ToWide(path).c_str(), 2) == 0; }
+
+constexpr int noFollow = 0;
 
 Pid currentPid() { return GetCurrentProcessId(); }
 
-// Exclusive LockFileEx lock; false while another handle holds it.
 bool tryLock(int fd, const std::string &what)
 {
     OVERLAPPED whole{};
@@ -105,8 +161,6 @@ void unlock(int fd)
     UnlockFileEx(osHandle(fd), 0, MAXDWORD, MAXDWORD, &whole);
 }
 
-// A process whose id cannot be opened as invalid, or that has exited, is gone. Anything else
-// (for example access denied) counts as running.
 bool processGone(Pid pid)
 {
     const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
@@ -116,16 +170,37 @@ bool processGone(Pid pid)
     return exited;
 }
 
-// No uid to compare on Windows; only the writer's pid decides.
-bool ownRegularFile(const fs::path &path) { return fs::symlink_status(path).type() == fs::file_type::regular; }
+bool pathExists(const std::string &path)
+{
+    return GetFileAttributesW(utf8ToWide(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
 
-// _commit is FlushFileBuffers: data and file metadata reach the disk.
+bool isDirectory(const std::string &path)
+{
+    const DWORD attr = GetFileAttributesW(utf8ToWide(path).c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool removePath(const std::string &path)
+{
+    const std::wstring wide = utf8ToWide(path);
+    const DWORD attr = GetFileAttributesW(wide.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) return RemoveDirectoryW(wide.c_str()) != 0;
+    return DeleteFileW(wide.c_str()) != 0;
+}
+
+bool ownRegularFile(const std::string &path)
+{
+    const DWORD attr = GetFileAttributesW(utf8ToWide(path).c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY) && !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
 void flushFile(int fd, const std::string &path)
 {
     if (_commit(fd)) fail("Flush " + path);
 }
 
-// The CRT's stat has no file index and always reports one link, so ask the file system.
 FileStatus statusOf(int fd, const std::string &path)
 {
     BY_HANDLE_FILE_INFORMATION info;
@@ -137,57 +212,149 @@ FileStatus statusOf(int fd, const std::string &path)
             info.nNumberOfLinks};
 }
 
-// ReplaceFileW carries owner, ACL and attributes of the existing file over.
 void restrictTemporary(int, const std::string &) {}
 void keepAccess(const std::string &, int, int) {}
 
-fs::path backupOf(const fs::path &target) { return sibling(target, ".room-backup"); }
+std::string backupOf(const std::string &target) { return sibling(target, ".room-backup"); }
 
-// An existing target is replaced with ReplaceFileW, which keeps its owner, ACL and attributes.
-// It moves the old file to the backup sibling first, so that on failure both files keep their
-// names. If the new file cannot take the target's name afterwards (1177), the target is gone:
-// the backup is moved back and the save fails; if that fails too, both files are kept and the
-// error says what to rename. A new target is a rename that fails if the name was taken. The
-// open file handles of other programs must allow deleting, or this fails. Clears `temporary`
-// once that file must not be removed. Returns why removing the backup after success failed, or
-// an empty string.
-std::string publish(fs::path &temporary, const fs::path &target, bool replacing)
+std::string publish(std::string &temporary, const std::string &target, bool replacing)
 {
+    const std::wstring temporaryWide = utf8ToWide(temporary);
+    const std::wstring targetWide = utf8ToWide(target);
     if (!replacing) {
-        if (!MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) failWindows("Replace " + target.u8string());
+        if (!MoveFileExW(temporaryWide.c_str(), targetWide.c_str(), MOVEFILE_WRITE_THROUGH))
+            failWindows("Replace " + target);
         temporary.clear();
         return {};
     }
-    const fs::path backup = backupOf(target);
-    if (!ReplaceFileW(target.c_str(), temporary.c_str(), backup.c_str(), 0, nullptr, nullptr)) {
+    const std::string backup = backupOf(target);
+    const std::wstring backupWide = utf8ToWide(backup);
+    if (!ReplaceFileW(targetWide.c_str(), temporaryWide.c_str(), backupWide.c_str(), 0, nullptr, nullptr)) {
         const DWORD error = GetLastError();
-        if (error != ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) failWindows("Replace " + target.u8string());
-        if (MoveFileExW(backup.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+        if (error != ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) failWindows("Replace " + target);
+        if (MoveFileExW(backupWide.c_str(), targetWide.c_str(), MOVEFILE_WRITE_THROUGH))
             throw std::system_error(static_cast<int>(error), std::system_category(),
-                                    "Replace " + target.u8string() + " (the old file was put back)");
-        const std::string saved = temporary.u8string();
+                                    "Replace " + target + " (the old file was put back)");
+        const std::string saved = temporary;
         temporary.clear();
         throw std::system_error(static_cast<int>(error), std::system_category(),
-                                "Saving " + target.u8string() + " failed partway and the old file could not be put back: rename " +
-                                    backup.u8string() + " back to " + target.u8string() + "; the newer content is in " + saved);
+                                "Saving " + target + " failed partway and the old file could not be put back: rename " +
+                                    backup + " back to " + target + "; the newer content is in " + saved);
     }
     temporary.clear();
-    std::error_code error;
-    if (!fs::remove(backup, error)) return "removing " + backup.u8string() + " failed: " + error.message();
+    if (!removePath(backup)) {
+        const DWORD error = GetLastError();
+        return "removing " + backup + " failed: " +
+               std::system_error(static_cast<int>(error), std::system_category()).what();
+    }
     return {};
 }
+
+template <typename Fn>
+void forEachEntry(const std::string &dir, Fn &&fn)
+{
+    const std::wstring pattern = utf8ToWide(joinPath(dir, "*"));
+    WIN32_FIND_DATAW data;
+    const HANDLE find = FindFirstFileW(pattern.c_str(), &data);
+    if (find == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND) return;
+        failWindows("List " + dir);
+    }
+    do {
+        const std::string name = wideToUtf8(data.cFileName);
+        if (name == "." || name == "..") continue;
+        fn(name, joinPath(dir, name));
+    } while (FindNextFileW(find, &data));
+    FindClose(find);
+}
+
+std::string currentDirectory()
+{
+    const DWORD needed = GetCurrentDirectoryW(0, nullptr);
+    if (!needed) failWindows("Get current directory");
+    std::wstring wide(needed, L'\0');
+    if (!GetCurrentDirectoryW(needed, wide.data())) failWindows("Get current directory");
+    if (!wide.empty() && wide.back() == L'\0') wide.pop_back();
+    return wideToUtf8(wide.c_str());
+}
+
+std::string absolutePath(const std::string &path)
+{
+    const std::wstring wide = utf8ToWide(path);
+    const DWORD needed = GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr);
+    if (!needed) failWindows("Resolve " + path);
+    std::wstring full(needed, L'\0');
+    const DWORD written = GetFullPathNameW(wide.c_str(), needed, full.data(), nullptr);
+    if (!written) failWindows("Resolve " + path);
+    full.resize(written);
+    return wideToUtf8(full.c_str());
+}
+
+// Lexical absolute cleanup (. / ..). Avoids GetFinalPathNameByHandleW (missing in MinGW 8.1 headers).
+std::string weaklyCanonical(const std::string &absolute)
+{
+    std::wstring wide = utf8ToWide(absolute);
+    for (wchar_t &c : wide)
+        if (c == L'/') c = L'\\';
+
+    std::wstring root;
+    std::size_t i = 0;
+    if (wide.size() >= 2 && ((wide[0] >= L'A' && wide[0] <= L'Z') || (wide[0] >= L'a' && wide[0] <= L'z')) &&
+        wide[1] == L':') {
+        root.assign(wide, 0, 2);
+        i = 2;
+        if (i < wide.size() && wide[i] == L'\\') {
+            root += L'\\';
+            ++i;
+        }
+    } else if (wide.size() >= 2 && wide[0] == L'\\' && wide[1] == L'\\') {
+        i = 2;
+        int seen = 0;
+        while (i < wide.size() && seen < 2) {
+            if (wide[i] == L'\\') ++seen;
+            ++i;
+        }
+        root.assign(wide, 0, i);
+    } else {
+        root = L"\\";
+        if (!wide.empty() && wide[0] == L'\\') i = 1;
+    }
+
+    std::vector<std::wstring> parts;
+    while (i < wide.size()) {
+        while (i < wide.size() && wide[i] == L'\\') ++i;
+        if (i >= wide.size()) break;
+        const std::size_t start = i;
+        while (i < wide.size() && wide[i] != L'\\') ++i;
+        std::wstring part(wide, start, i - start);
+        if (part == L"." || part.empty()) continue;
+        if (part == L"..") {
+            if (!parts.empty()) parts.pop_back();
+            continue;
+        }
+        parts.push_back(std::move(part));
+    }
+
+    std::wstring built = root;
+    for (const auto &part : parts) {
+        if (!built.empty() && built.back() != L'\\') built += L'\\';
+        built += part;
+    }
+    if (built.size() == 2 && built[1] == L':') built += L'\\';
+    return wideToUtf8(built.c_str());
+}
+
 #else
 using Pid = pid_t;
 
-int openFile(const fs::path &path, int flags) { return open(path.c_str(), flags | O_CLOEXEC, 0666); }
+int openFile(const std::string &path, int flags) { return open(path.c_str(), flags | O_CLOEXEC, 0666); }
 
-bool writable(const fs::path &path) { return access(path.c_str(), W_OK) == 0; }
+bool writable(const std::string &path) { return access(path.c_str(), W_OK) == 0; }
 
 constexpr int noFollow = O_NOFOLLOW;
 
 Pid currentPid() { return getpid(); }
 
-// Exclusive flock; false while another descriptor holds it.
 bool tryLock(int fd, const std::string &what)
 {
     while (flock(fd, LOCK_EX | LOCK_NB)) {
@@ -201,8 +368,17 @@ void unlock(int fd) { flock(fd, LOCK_UN); }
 
 bool processGone(Pid pid) { return kill(pid, 0) != 0 && errno == ESRCH; }
 
-// Only this user's regular files; symlinks and other users' files are never touched.
-bool ownRegularFile(const fs::path &path)
+bool pathExists(const std::string &path) { return access(path.c_str(), F_OK) == 0; }
+
+bool isDirectory(const std::string &path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool removePath(const std::string &path) { return unlink(path.c_str()) == 0 || errno == ENOENT; }
+
+bool ownRegularFile(const std::string &path)
 {
     struct stat st;
     return lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid();
@@ -228,15 +404,11 @@ FileStatus statusOf(int fd, const std::string &path)
             static_cast<std::uint64_t>(st.st_nlink)};
 }
 
-// The replacement must not be readable by others before its final rights are applied.
 void restrictTemporary(int temporary, const std::string &name)
 {
     if (fchmod(temporary, 0600)) fail("Restrict temporary for " + name);
 }
 
-// The replacement keeps the group, the mode bits and, on Linux, the access ACL (named entries
-// included). Its owner is the saver, as for any file they create; only root keeps the old owner.
-// Applied after writing: writing or changing ownership can clear set-id bits.
 void keepAccess(const std::string &name, int original, int temporary)
 {
     struct stat st, fresh;
@@ -253,7 +425,6 @@ void keepAccess(const std::string &name, int original, int temporary)
     const auto size = fgetxattr(original, attribute, nullptr, 0);
     if (size < 0) {
         if (errno != ENODATA && errno != ENOTSUP) fail("Read access ACL of " + name);
-        // The sibling may have inherited an ACL from the folder; absence also matters.
         if (fremovexattr(temporary, attribute) && errno != ENODATA && errno != ENOTSUP)
             fail("Remove inherited access ACL for " + name);
     } else {
@@ -264,42 +435,93 @@ void keepAccess(const std::string &name, int original, int temporary)
 #endif
 }
 
-// rename() replaces atomically. A failing folder flush only weakens durability across a power
-// loss after the save has happened, so it is printed instead of thrown. Clears `temporary` once
-// it is published. Nothing can fail after that, so it returns an empty string.
-std::string publish(fs::path &temporary, const fs::path &target, bool)
+std::string publish(std::string &temporary, const std::string &target, bool)
 {
-    Descriptor folder(open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC),
-                      "Open folder of " + target.string());
-    if (rename(temporary.c_str(), target.c_str())) fail("Replace " + target.string());
+    Descriptor folder(open(savedFileParent(target).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+                      "Open folder of " + target);
+    if (rename(temporary.c_str(), target.c_str())) fail("Replace " + target);
     temporary.clear();
     if (fsync(folder.fd))
         std::fprintf(stderr, "ROOM: saved %s, but flushing its folder failed: %s\n", target.c_str(), std::strerror(errno));
     return {};
 }
+
+template <typename Fn>
+void forEachEntry(const std::string &dir, Fn &&fn)
+{
+    DIR *stream = opendir(dir.c_str());
+    if (!stream) fail("List " + dir);
+    while (dirent *entry = readdir(stream)) {
+        const char *name = entry->d_name;
+        if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) continue;
+        fn(std::string(name), joinPath(dir, name));
+    }
+    closedir(stream);
+}
+
+std::string currentDirectory()
+{
+    char buffer[PATH_MAX];
+    if (!getcwd(buffer, sizeof buffer)) fail("Get current directory");
+    return buffer;
+}
+
+std::string absolutePath(const std::string &path)
+{
+    if (!path.empty() && path[0] == '/') return path;
+    return joinPath(currentDirectory(), path);
+}
+
+std::string weaklyCanonical(const std::string &absolute)
+{
+    std::vector<std::string> parts;
+    std::size_t i = 0;
+    if (!absolute.empty() && absolute[0] == '/') ++i;
+    while (i < absolute.size()) {
+        while (i < absolute.size() && absolute[i] == '/') ++i;
+        if (i >= absolute.size()) break;
+        const std::size_t start = i;
+        while (i < absolute.size() && absolute[i] != '/') ++i;
+        std::string part = absolute.substr(start, i - start);
+        if (part == ".") continue;
+        if (part == "..") {
+            if (!parts.empty()) parts.pop_back();
+            continue;
+        }
+        parts.push_back(std::move(part));
+    }
+
+    std::string built = "/";
+    for (const auto &part : parts) {
+        const std::string candidate = built == "/" ? "/" + part : built + "/" + part;
+        char resolved[PATH_MAX];
+        // Resolve every existing component (including a final symlink) like weakly_canonical.
+        if (realpath(candidate.c_str(), resolved))
+            built = resolved;
+        else
+            built = candidate;
+    }
+    if (built.empty()) built = "/";
+    return built;
+}
 #endif
 
 const std::string temporaryMarker = ".room-safe-save-";
 
-// Saving creates files next to the target.
-std::string inFolder(const fs::path &target)
+std::string inFolder(const std::string &target)
 {
-    return " (saving needs write access to the folder " + target.parent_path().u8string() + ")";
+    return " (saving needs write access to the folder " + savedFileParent(target) + ")";
 }
 
-// Exclusive lock on the hidden sibling lock file, never through a symlink. Opened read-only, so
-// a lock file another user created works too. The file stays on disk: unlinking it would let a
-// waiting writer and a new writer lock different files. Gives up loudly after `timeout`, so a
-// hung writer cannot freeze its waiters.
 struct WriterLock : Descriptor {
-    WriterLock(const fs::path &target, std::chrono::milliseconds timeout)
+    WriterLock(const std::string &target, std::chrono::milliseconds timeout)
         : Descriptor(openFile(sibling(target, ".room-lock"), O_CREAT | O_RDONLY | noFollow),
-                     "Cannot save " + target.u8string() + ": cannot open its lock file" + inFolder(target))
+                     "Cannot save " + target + ": cannot open its lock file" + inFolder(target))
     {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (!tryLock(fd, "Cannot save " + target.u8string() + ": cannot lock it")) {
+        while (!tryLock(fd, "Cannot save " + target + ": cannot lock it")) {
             if (std::chrono::steady_clock::now() >= deadline)
-                throw std::runtime_error("Cannot save " + target.u8string() + ": another save still holds its lock after " +
+                throw std::runtime_error("Cannot save " + target + ": another save still holds its lock after " +
                                          std::to_string(timeout.count()) + " ms");
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
@@ -307,78 +529,66 @@ struct WriterLock : Descriptor {
     ~WriterLock() { unlock(fd); }
 };
 
-// Remove temporaries that crashed writers of this target left behind: regular files of this
-// user (of any user on Windows) with exactly our name pattern whose writer process is gone.
-// Anything else is left alone. Nothing is removed while a Windows backup of the target exists:
-// a temporary may then hold the newest content (see publish).
-void removeStaleTemporaries(const fs::path &target)
+void removeStaleTemporaries(const std::string &target)
 {
-    if (fs::exists(sibling(target, ".room-backup"))) return;
-    const auto prefix = sibling(target, temporaryMarker).filename().u8string();
-    for (const auto &entry : fs::directory_iterator(target.parent_path())) {
-        const auto name = entry.path().filename().u8string();
-        if (name.rfind(prefix, 0) != 0) continue;
+    if (pathExists(sibling(target, ".room-backup"))) return;
+    const auto prefix = fileNameOf(sibling(target, temporaryMarker));
+    forEachEntry(savedFileParent(target), [&](const std::string &name, const std::string &full) {
+        if (name.rfind(prefix, 0) != 0) return;
         const char *cursor = name.data() + prefix.size(), *end = name.data() + name.size();
         unsigned long long pid = 0, counter = 0;
         const auto [afterPid, pidError] = std::from_chars(cursor, end, pid);
-        if (pidError != std::errc() || afterPid == cursor || afterPid == end || *afterPid != '-') continue;
+        if (pidError != std::errc() || afterPid == cursor || afterPid == end || *afterPid != '-') return;
         const auto [afterCounter, counterError] = std::from_chars(afterPid + 1, end, counter);
-        if (counterError != std::errc() || afterCounter == afterPid + 1 || afterCounter != end) continue;
-        if (pid == 0 || pid > static_cast<unsigned long long>(std::numeric_limits<Pid>::max())) continue;
-        if (!ownRegularFile(entry.path()) || !processGone(static_cast<Pid>(pid))) continue;
-        fs::remove(entry.path());
-    }
+        if (counterError != std::errc() || afterCounter == afterPid + 1 || afterCounter != end) return;
+        if (pid == 0 || pid > static_cast<unsigned long long>(std::numeric_limits<Pid>::max())) return;
+        if (!ownRegularFile(full) || !processGone(static_cast<Pid>(pid))) return;
+        removePath(full);
+    });
 }
 
 #ifdef _WIN32
-// A backup is left over when removing it after a save failed (the target holds the newest
-// content), or when a replace failed partway and the old file could not be put back (the target
-// is missing; the newer content is in a temporary). Refuses with what to do in either case.
-[[noreturn]] void refuseLeftoverBackup(const fs::path &target, const fs::path &backup)
+[[noreturn]] void refuseLeftoverBackup(const std::string &target, const std::string &backup)
 {
-    const std::string start = "Cannot save " + target.u8string() + ": " + backup.u8string() + " is left over from an earlier save";
-    if (fs::exists(target))
-        throw std::runtime_error(start + "; " + target.u8string() + " is the newer file, check the backup and move it away first");
+    const std::string start = "Cannot save " + target + ": " + backup + " is left over from an earlier save";
+    if (pathExists(target))
+        throw std::runtime_error(start + "; " + target + " is the newer file, check the backup and move it away first");
     std::string newer;
-    const auto prefix = sibling(target, temporaryMarker).filename().u8string();
-    for (const auto &entry : fs::directory_iterator(target.parent_path()))
-        if (entry.path().filename().u8string().rfind(prefix, 0) == 0) newer += (newer.empty() ? "" : ", ") + entry.path().u8string();
-    throw std::runtime_error(start + " that failed partway: rename " + backup.u8string() + " back to " + target.u8string() +
+    const auto prefix = fileNameOf(sibling(target, temporaryMarker));
+    forEachEntry(savedFileParent(target), [&](const std::string &name, const std::string &full) {
+        if (name.rfind(prefix, 0) == 0) newer += (newer.empty() ? "" : ", ") + full;
+    });
+    throw std::runtime_error(start + " that failed partway: rename " + backup + " back to " + target +
                              (newer.empty() ? "" : "; the newer content is in " + newer));
 }
 #endif
 
-// Sibling temporary, created with the umask applied like an ordinary new file.
-// Removed unless published.
 struct Temporary {
-    fs::path path;
+    std::string path;
     int fd = -1;
-    explicit Temporary(const fs::path &target)
+    explicit Temporary(const std::string &target)
     {
         static std::atomic<unsigned> counter{0};
         do {
             path = sibling(target, temporaryMarker + std::to_string(currentPid()) + "-" + std::to_string(counter++));
             fd = openFile(path, O_CREAT | O_EXCL | O_WRONLY);
         } while (fd < 0 && errno == EEXIST);
-        if (fd < 0) fail("Cannot save " + target.u8string() + ": cannot create " + path.u8string() + inFolder(target));
+        if (fd < 0) fail("Cannot save " + target + ": cannot create " + path + inFolder(target));
     }
-    // Windows cannot rename a file that is still open, so close before publishing.
     void close()
     {
-        if (fd >= 0 && ::close(fd)) fail("Close " + path.u8string());
+        if (fd >= 0 && ::close(fd)) fail("Close " + path);
         fd = -1;
     }
     ~Temporary()
     {
         if (fd >= 0) ::close(fd);
-        std::error_code ignored;
-        if (!path.empty()) fs::remove(path, ignored);
+        if (!path.empty()) removePath(path);
     }
     Temporary(const Temporary &) = delete;
     Temporary &operator=(const Temporary &) = delete;
 };
 
-// What safeSave() hands to its caller's writer: every byte goes straight into the temporary.
 struct TemporaryStream final : kj::OutputStream {
     const Temporary &tmp;
     explicit TemporaryStream(const Temporary &temporary) : tmp(temporary) {}
@@ -389,14 +599,14 @@ struct TemporaryStream final : kj::OutputStream {
         while (size) {
             const auto n = ::write(tmp.fd, p, static_cast<unsigned>(std::min<std::size_t>(size, 1u << 30)));
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) fail("Write " + tmp.path.u8string());
+            if (n <= 0) fail("Write " + tmp.path);
             p += n;
             size -= static_cast<std::size_t>(n);
         }
     }
 };
 
-FileRevision revisionOf(const fs::path &file, const std::string &name)
+FileRevision revisionOf(const std::string &file, const std::string &name)
 {
     const Descriptor opened(openFile(file, O_RDONLY), "Open " + name);
     return statusOf(opened.fd, name).revision;
@@ -404,13 +614,49 @@ FileRevision revisionOf(const fs::path &file, const std::string &name)
 
 } // namespace
 
-fs::path savedFile(const std::string &path) { return fs::weakly_canonical(fs::absolute(fs::path(path))); }
+std::string savedFileParent(const std::string &absolutePath)
+{
+    if (absolutePath.empty()) return {};
+    std::size_t end = absolutePath.size();
+    while (end > 1 && isSlash(absolutePath[end - 1])) --end;
+#ifdef _WIN32
+    if (end == 2 && absolutePath[1] == ':') return absolutePath.substr(0, 2) + "\\";
+    if (end == 1 && isSlash(absolutePath[0])) return "\\";
+#else
+    if (end == 1 && absolutePath[0] == '/') return "/";
+#endif
+    std::size_t i = end;
+    while (i > 0 && !isSlash(absolutePath[i - 1])) --i;
+    if (i == 0) {
+#ifdef _WIN32
+        if (end >= 2 && absolutePath[1] == ':') return absolutePath.substr(0, 2) + "\\";
+#endif
+        return {};
+    }
+#ifdef _WIN32
+    // C:\file -> C:\
+    if (i == 3 && absolutePath[1] == ':' && isSlash(absolutePath[2])) return absolutePath.substr(0, 3);
+#endif
+    if (i == 1 && isSlash(absolutePath[0])) {
+#ifdef _WIN32
+        return "\\";
+#else
+        return "/";
+#endif
+    }
+    return absolutePath.substr(0, i - 1);
+}
 
-FileRevision fileRevision(const std::string &path) { return revisionOf(fs::path(path), path); }
+std::string savedFile(const std::string &path)
+{
+    return weaklyCanonical(absolutePath(path));
+}
+
+FileRevision fileRevision(const std::string &path) { return revisionOf(path, path); }
 
 std::vector<std::uint8_t> readFile(const std::string &path, FileRevision &revision)
 {
-    const Descriptor file(openFile(fs::path(path), O_RDONLY), "Open " + path);
+    const Descriptor file(openFile(path, O_RDONLY), "Open " + path);
     revision = statusOf(file.fd, path).revision;
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(revision.size));
     for (std::size_t done = 0; done < bytes.size();) {
@@ -426,14 +672,14 @@ std::vector<std::uint8_t> readFile(const std::string &path, FileRevision &revisi
 FileRevision safeSave(const std::string &path, const std::function<void(kj::OutputStream &)> &write,
                       const std::optional<FileRevision> &expected, std::chrono::milliseconds lockTimeout)
 {
-    const fs::path target = savedFile(path);
-    const std::string name = target.u8string();
-    if (!fs::is_directory(target.parent_path()))
-        throw std::runtime_error("Cannot save " + name + ": the folder " + target.parent_path().u8string() + " does not exist");
+    const std::string target = savedFile(path);
+    const std::string name = target;
+    if (!isDirectory(savedFileParent(target)))
+        throw std::runtime_error("Cannot save " + name + ": the folder " + savedFileParent(target) + " does not exist");
 
     WriterLock lock(target, lockTimeout);
 #ifdef _WIN32
-    if (const fs::path backup = backupOf(target); fs::exists(backup)) refuseLeftoverBackup(target, backup);
+    if (const std::string backup = backupOf(target); pathExists(backup)) refuseLeftoverBackup(target, backup);
 #endif
     removeStaleTemporaries(target);
 
@@ -447,7 +693,6 @@ FileRevision safeSave(const std::string &path, const std::function<void(kj::Outp
         const FileStatus current = statusOf(original->fd, name);
         if (expected && current.revision != *expected)
             throw std::runtime_error("Save conflict: " + name + " was changed since it was opened");
-        // rename() ignores the target's mode, so refuse a read-only target like an ordinary write would.
         if (!writable(target)) fail("Cannot save " + name + ": the file is read-only");
         if (current.links > 1)
             throw std::runtime_error("Cannot save " + name + ": it has " + std::to_string(current.links) +
@@ -459,9 +704,9 @@ FileRevision safeSave(const std::string &path, const std::function<void(kj::Outp
     TemporaryStream stream(tmp);
     write(stream);
     if (replacing) keepAccess(name, original->fd, tmp.fd);
-    flushFile(tmp.fd, tmp.path.u8string());
+    flushFile(tmp.fd, tmp.path);
     tmp.close();
-    original.reset(); // ReplaceFileW needs the target closed
+    original.reset();
 
     std::string problem = publish(tmp.path, target, replacing);
     std::optional<FileRevision> revision;

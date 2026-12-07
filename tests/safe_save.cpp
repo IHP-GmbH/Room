@@ -157,7 +157,7 @@ void conflictRefusedByDefault()
     theirs.saveToFile(target, room::ViewType::Layout);
     theirs.saveToFile(target, room::ViewType::Layout);
     mine.setGenerator("mine");
-    require(refused([&] { mine.saveToFile(target, room::ViewType::Layout); }, "Save conflict: " + room::savedFile(target).string()),
+    require(refused([&] { mine.saveToFile(target, room::ViewType::Layout); }, "Save conflict: " + room::savedFile(target)),
             "save over a concurrent change was not refused");
     require(generatorOf(target) == "theirs", "refused save changed the file");
 
@@ -266,7 +266,7 @@ void missingFolderRefused()
 {
     const auto parent = targetIn("missing");
     const auto target = (fs::path(parent).parent_path() / "absent" / "target.layout.room").string();
-    require(refused([&] { save(target, "nowhere"); }, "Cannot save " + room::savedFile(target).string() + ": the folder"),
+    require(refused([&] { save(target, "nowhere"); }, "Cannot save " + room::savedFile(target) + ": the folder"),
             "missing folder was not reported for the target");
     require(folderOf(parent).empty() && !fs::exists(fs::path(target).parent_path()), "a missing folder save created files");
     std::cout << "PASS missing folder reported for the target; nothing created\n";
@@ -372,7 +372,7 @@ void readOnlyFolderExplained()
     save(target, "original");
     const auto folder = fs::path(target).parent_path();
     chmod(folder.c_str(), 0555);
-    const bool ok = refused([&] { save(target, "denied"); }, "saving needs write access to the folder " + room::savedFile(target).parent_path().string());
+    const bool ok = refused([&] { save(target, "denied"); }, "saving needs write access to the folder " + room::savedFileParent(room::savedFile(target)));
     chmod(folder.c_str(), 0755);
     require(ok && generatorOf(target) == "original", "read-only folder was not explained");
     std::cout << "PASS read-only folder refused with the reason\n";

@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -33,8 +32,11 @@ struct FileRevision {
     bool operator!=(const FileRevision &other) const { return !(*this == other); }
 };
 
-/// The file safeSave() writes for `path`: absolute, with symlinks resolved.
-std::filesystem::path savedFile(const std::string &path);
+/// The file safeSave() writes for `path`: absolute, with symlinks resolved (UTF-8).
+std::string savedFile(const std::string &path);
+
+/// Parent directory of an absolute UTF-8 path from savedFile().
+std::string savedFileParent(const std::string &absolutePath);
 
 /// Revision of the file at `path`. Throws if it cannot be opened.
 FileRevision fileRevision(const std::string &path);
