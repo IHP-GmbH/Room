@@ -990,17 +990,16 @@ void timeHandler(Fn &&fn)
 
 void reportReadTiming(double disk_s, double inflate_s, double walk_s)
 {
+    // Opt-in only — avoid spamming Door/KLayout logs on every layout open.
+    const char *path = std::getenv("ROOM_TIMING_LOG");
+    if (path == nullptr || *path == '\0') {
+        return;
+    }
     const double decode_s = walk_s - handlerSeconds;
     char line[192];
     std::snprintf(line, sizeof(line),
                   "ROOM_READ_TIMING disk_s %.3f inflate_s %.3f decode_s %.3f insert_s %.3f\n",
                   disk_s, inflate_s, decode_s, handlerSeconds);
-    std::fputs(line, stderr);
-    std::fflush(stderr);
-    const char *path = std::getenv("ROOM_TIMING_LOG");
-    if (path == nullptr || *path == '\0') {
-        return;
-    }
     std::FILE *out = std::fopen(path, "a");
     if (out == nullptr) {
         return;
