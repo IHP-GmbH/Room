@@ -40,6 +40,7 @@ constexpr std::uint16_t GDS_SNAME    = 0x1206;
 constexpr std::uint16_t GDS_COLROW   = 0x1302;
 constexpr std::uint16_t GDS_STRANS   = 0x1A01;
 constexpr std::uint16_t GDS_MAG      = 0x1B05;
+constexpr std::uint16_t GDS_ANGLE    = 0x1C05;
 constexpr std::uint16_t GDS_STRING   = 0x1906;
 constexpr std::uint16_t GDS_PATHTYPE = 0x2102;
 constexpr std::uint16_t GDS_BGNEXTN  = 0x3003;
@@ -85,25 +86,46 @@ std::string decodeGdsString(const std::uint8_t *payload, int len)
     return std::string(reinterpret_cast<const char *>(payload), static_cast<std::size_t>(len));
 }
 
-Orient gdsStransToOrient(std::uint16_t strans)
+Orient orientFromAngle(double degrees, bool reflect)
 {
-    const bool reflect = (strans & 0x8000) != 0;
-    const int angle = strans & 0x0003;
+    int quadrant = static_cast<int>(std::lround(degrees / 90.0)) % 4;
+    if (quadrant < 0) {
+        quadrant += 4;
+    }
     if (reflect) {
-        switch (angle) {
+        switch (quadrant) {
         case 0: return Orient::MX;
         case 1: return Orient::MX90;
         case 2: return Orient::MY;
-        case 3: return Orient::MY90;
+        default: return Orient::MY90;
         }
     }
-    switch (angle) {
+    switch (quadrant) {
     case 0: return Orient::R0;
     case 1: return Orient::R90;
     case 2: return Orient::R180;
-    case 3: return Orient::R270;
+    default: return Orient::R270;
     }
-    return Orient::R0;
+}
+
+/*!
+ * \brief Map GDS STRANS + ANGLE to ROOM Orient.
+ *
+ * Real GDS stores rotation in the ANGLE record; STRANS bit 15 is reflection
+ * about X. Older ROOM exporters packed the quadrant into STRANS low bits and
+ * omitted ANGLE — keep a fallback so those files still round-trip.
+ */
+Orient orientFromStransAndAngle(std::uint16_t strans, double angleDegrees)
+{
+    const bool reflect = (strans & 0x8000) != 0;
+    double degrees = angleDegrees;
+    if (degrees == 0.0) {
+        const int packed = strans & 0x0003;
+        if (packed != 0) {
+            degrees = packed * 90.0;
+        }
+    }
+    return orientFromAngle(degrees, reflect);
 }
 
 struct LayerKey {
@@ -243,6 +265,7 @@ struct ElementDraft {
     Transform transform{};
     std::uint16_t strans = 0;
     double mag = 1.0;
+    double angle = 0.0;
     std::vector<Property> properties;
 };
 
@@ -415,7 +438,7 @@ public:
             }
             case ElementDraft::Type::Sref:
             case ElementDraft::Type::Aref: {
-                draft.transform.orient = gdsStransToOrient(draft.strans);
+                draft.transform.orient = orientFromStransAndAngle(draft.strans, draft.angle);
                 draft.transform.mag = draft.mag;
                 Instance inst(draft.sname, draft.transform);
                 if (draft.type == ElementDraft::Type::Aref) {
@@ -567,6 +590,11 @@ public:
             case GDS_MAG:
                 if (payloadLen >= 8) {
                     draft.mag = readGdsReal(payload);
+                }
+                break;
+            case GDS_ANGLE:
+                if (payloadLen >= 8) {
+                    draft.angle = readGdsReal(payload);
                 }
                 break;
             case GDS_PROPATTR:
