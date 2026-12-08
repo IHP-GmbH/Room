@@ -39,6 +39,7 @@ constexpr std::uint16_t GDS_ENDEL    = 0x1100;
 constexpr std::uint16_t GDS_SNAME    = 0x1206;
 constexpr std::uint16_t GDS_STRANS   = 0x1A01;
 constexpr std::uint16_t GDS_MAG      = 0x1B05;
+constexpr std::uint16_t GDS_ANGLE    = 0x1C05;
 constexpr std::uint16_t GDS_STRING   = 0x1906;
 constexpr std::uint16_t GDS_PATHTYPE = 0x2102;
 constexpr std::uint16_t GDS_BGNEXTN  = 0x3003;
@@ -262,19 +263,39 @@ void writeUnits(FILE *f, double dbuPerMicron)
     writeRec(f, GDS_UNITS, data, 16);
 }
 
-std::uint16_t orientToGdsStrans(Orient o)
+void orientToGdsStransAngle(Orient o, std::uint16_t &strans, double &angleDegrees)
 {
+    // GDS: STRANS bit15 = reflect about X; rotation is a separate ANGLE record.
+    strans = 0;
+    angleDegrees = 0.0;
     switch (o) {
-    case Orient::R0: return 0;
-    case Orient::R90: return 1;
-    case Orient::R180: return 2;
-    case Orient::R270: return 3;
-    case Orient::MX: return 0x8000;
-    case Orient::MX90: return 0x8001;
-    case Orient::MY: return 0x8002;
-    case Orient::MY90: return 0x8003;
+    case Orient::R0:
+        break;
+    case Orient::R90:
+        angleDegrees = 90.0;
+        break;
+    case Orient::R180:
+        angleDegrees = 180.0;
+        break;
+    case Orient::R270:
+        angleDegrees = 270.0;
+        break;
+    case Orient::MX:
+        strans = 0x8000;
+        break;
+    case Orient::MX90:
+        strans = 0x8000;
+        angleDegrees = 90.0;
+        break;
+    case Orient::MY:
+        strans = 0x8000;
+        angleDegrees = 180.0;
+        break;
+    case Orient::MY90:
+        strans = 0x8000;
+        angleDegrees = 270.0;
+        break;
     }
-    return 0;
 }
 
 const LayerSpec *layerSpec(const std::vector<LayerSpec> &layers, std::uint32_t layerId)
@@ -391,12 +412,18 @@ void writeInstance(FILE *f, const Instance &inst)
     writeEmptyRec(f, GDS_SREF);
     writeString(f, GDS_SNAME, inst.cellName());
     const Transform &t = inst.transform();
-    const std::uint16_t strans = orientToGdsStrans(t.orient);
-    if (strans != 0) {
+    std::uint16_t strans = 0;
+    double angleDegrees = 0.0;
+    orientToGdsStransAngle(t.orient, strans, angleDegrees);
+    // Record order per GDSII: STRANS, MAG, ANGLE, then XY.
+    if (strans != 0 || angleDegrees != 0.0 || t.mag != 1.0) {
         writeInt16(f, GDS_STRANS, static_cast<std::int16_t>(strans));
     }
     if (t.mag != 1.0) {
         writeGdsReal(f, GDS_MAG, t.mag);
+    }
+    if (angleDegrees != 0.0) {
+        writeGdsReal(f, GDS_ANGLE, angleDegrees);
     }
     writeXY(f, {Point{t.x, t.y}});
     writeGdsProperties(f, inst.properties());
