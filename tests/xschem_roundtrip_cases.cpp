@@ -1,5 +1,6 @@
 // Round-trips each Xschem schematic and symbol in a directory through ROOM (import,
 // save, load, export) and compares the exported records with the original file.
+// Records must also come back in their order within each Xschem object array.
 // Differences listed in <cases-dir>/known_differences.txt are expected; any other
 // difference, and any listed one that no longer occurs, fails the test.
 // Usage: xschem_roundtrip_cases <cases-dir> <output-dir>
@@ -136,8 +137,8 @@ bool startsRecord(const std::string &word, bool braced)
     return !braced && word.size() == 1 && std::string("vGKVSEFCNTBLPA").find(word) != std::string::npos;
 }
 
-// One normalized line per record; header records without content and the version line are skipped.
-std::vector<std::string> records(const std::string &text)
+// One normalized line per record in file order; header records without content and the version line are skipped.
+std::vector<std::string> recordsInOrder(const std::string &text)
 {
     std::vector<bool> braced;
     const std::vector<std::string> words = tokens(text, braced);
@@ -163,7 +164,57 @@ std::vector<std::string> records(const std::string &text)
         }
         i = end;
     }
+    return out;
+}
+
+std::vector<std::string> records(const std::string &text)
+{
+    std::vector<std::string> out = recordsInOrder(text);
     std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The Xschem object array a record belongs to: boxes, lines, polygons and arcs per layer.
+std::string array(const std::string &line)
+{
+    const std::string kind = line.substr(0, 1);
+    return std::string("BLPA").find(kind) != std::string::npos ? line.substr(0, line.find(' ', 2)) : kind;
+}
+
+// "<case> order: <array>" for each Xschem array whose records, as far as both files have them,
+// come back in another order (scripts address graphs and texts by their position).
+std::vector<std::string> orderChanges(const std::string &name, const std::vector<std::string> &before,
+                                      const std::vector<std::string> &after)
+{
+    // Each side's records that the other side has too, keeping multiplicity and order.
+    const auto common = [](const std::vector<std::string> &from, std::vector<std::string> other) {
+        std::vector<std::string> out;
+        for (const std::string &line : from) {
+            const auto match = std::find(other.begin(), other.end(), line);
+            if (match != other.end()) {
+                other.erase(match);
+                out.push_back(line);
+            }
+        }
+        return out;
+    };
+    const std::vector<std::string> a = common(before, after);
+    const std::vector<std::string> b = common(after, before);
+    std::vector<std::string> arrays;
+    for (const std::string &line : a) {
+        arrays.push_back(array(line));
+    }
+    std::sort(arrays.begin(), arrays.end());
+    arrays.erase(std::unique(arrays.begin(), arrays.end()), arrays.end());
+    std::vector<std::string> out;
+    for (const std::string &key : arrays) {
+        std::vector<std::string> x, y;
+        std::copy_if(a.begin(), a.end(), std::back_inserter(x), [&key](const std::string &l) { return array(l) == key; });
+        std::copy_if(b.begin(), b.end(), std::back_inserter(y), [&key](const std::string &l) { return array(l) == key; });
+        if (x != y) {
+            out.push_back(name + " order: " + key);
+        }
+    }
     return out;
 }
 
@@ -205,7 +256,13 @@ bool roundTrip(const fs::path &source, const fs::path &outputDir, std::vector<st
         error = "export: " + exporter.errors().front();
         return false;
     }
-    found = differences(source.filename().string(), records(readText(source)), records(readText(exported)));
+    const std::string sourceText = readText(source);
+    const std::string exportedText = readText(exported);
+    found = differences(source.filename().string(), records(sourceText), records(exportedText));
+    for (const std::string &line : orderChanges(source.filename().string(), recordsInOrder(sourceText), recordsInOrder(exportedText))) {
+        found.push_back(line);
+    }
+    std::sort(found.begin(), found.end());
     return true;
 }
 

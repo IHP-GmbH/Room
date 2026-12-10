@@ -477,19 +477,21 @@ void saves(const fs::path &target, bool compact, bool compressed)
         require(rx_error_message(e).size > 0, "Missing unsupported open error"); rx_error_free(e);
     }
     std::cout << "PASS magnification refused before object delivery\n";
-    {   // A graph box has no ROOM id; the refusal names it.
+    {   // A file converted before graphs were shapes keeps its graph only in section.graph, without
+        // a ROOM id; the refusal names it and asks for a new conversion.
         room::XschemImporter importer;
-        auto graph = importer.importText("v {xschem version=3.4.5 file_version=1.2}\nB 2 0 0 100 100 {flags=graph}\n", ".sch", "graph");
+        auto graph = importer.importText("v {xschem version=3.4.5 file_version=1.2}\n", ".sch", "graph");
+        graph.lib().cells()[0].contents()[0].properties().push_back({"section.graph", "B 2 0 0 100 100 {flags=graph}"});
         const auto path = target.parent_path() / "graph.room";
         graph.saveToFile(path.string(), room::ViewType::Schematic, {false});
         Document damaged(path); std::vector<Record> received; e = nullptr;
         ok = rx_read(damaged.doc, {nullptr, 0}, collect, &received, &e);
         const auto msg = rx_error_message(e);
-        require(!ok && std::string(msg.data, msg.size).find("Graph boxes are unsupported") != std::string::npos,
+        require(!ok && std::string(msg.data, msg.size).find("convert the .sch again") != std::string::npos,
                 "Graph box refusal does not say so: " + std::string(msg.data, msg.size));
         rx_error_free(e);
     }
-    std::cout << "PASS graph boxes refused by name\n";
+    std::cout << "PASS graphs of earlier conversions refused by name\n";
 
     // An unrelated writer publishes newer bytes after the session opens.
     Document stale(target); auto staleRecords = read(stale); stage(stale, staleRecords);
@@ -1772,6 +1774,145 @@ void convertWithSymbols(const fs::path &source, const fs::path &target)
     db.saveToFile(target.string(), room::ViewType::Schematic);
 }
 
+// A converted schematic reaches Xschem with its exact text sizes (also 0 and negative ones) and
+// attributes, its G section and every box in source order (Xschem addresses graphs by position,
+// `getprop rect 2 N`), each graph as an object. Edited graphs (also with attributes only Xschem's
+// lenient reader takes: spaces around '=', a repeated key), a deleted and an added graph save and
+// reopen as staged, and deleting every graph leaves none.
+void convertedGraphs(const fs::path &source, const fs::path &dir)
+{
+    const auto path = dir / "graphs.room";
+    room::XschemImporter importer;
+    auto db = importer.importFile(source.string());
+    require(importer.errors().empty(), "Cannot import " + source.string());
+    db.saveToFile(path.string(), room::ViewType::Schematic);
+    Document doc(path);
+    auto records = read(doc);
+    auto only = [&](char kind, const std::string &needle) -> Record & {
+        auto it = std::find_if(records.begin(), records.end(), [&](const auto &r) {
+            return r.kind == kind && (r.text + r.attributes).find(needle) != std::string::npos;
+        });
+        require(it != records.end(), std::string("No ") + kind + " record with " + needle);
+        return *it;
+    };
+    require(only('G', "after").attributes == "\nY <= not (not A)  after delay ;", "G section changed: " + only('G', "after").attributes);
+    const auto &hello = only('T', "Hello");
+    require(hello.values == std::vector<double>{0, 0, 0.8, 0.8} && hello.attributes == "layer=11 font=Monospace",
+            "Text changed: " + room::xschem::formatRecord(hello));
+    require(only('T', "Big").values == std::vector<double>{0, 100, 1.5, 1.5}, "Large text size changed");
+    require(only('T', "Zero").values == std::vector<double>{0, 200, 0, 0} &&
+            only('T', "Negative").values == std::vector<double>{0, 300, -0.4, -0.4}, "Zero or negative text size changed");
+    auto boxes = [](const std::vector<Record> &list) {
+        std::vector<std::string> out;
+        for (const auto &r : list) if (r.kind == 'B') out.push_back(r.attributes.substr(0, r.attributes.find(' ')) + " " + std::to_string(int(r.values[0])));
+        return out;
+    };
+    const std::vector<std::string> sourceOrder{"flags=image 0", "flags=graph\ny1=0\ny2=2\nnode=\"out\nin\"\ncolor=\"4 0", "flags=graph 500", "flags=graph 0"};
+    require(boxes(records) == sourceOrder, "Boxes reach Xschem in another order than the source");
+    for (const auto &r : records) require(r.kind != 'B' || r.id, "Box without object id");
+
+    only('B', "y2=2").attributes = "flags=graph\ny1=0\ny2=3\nnode=\"out\nin\"\ncolor=\"4 5\"";
+    auto &moved = only('B', "node=a");
+    moved.values = {600, -400, 1000, -100};
+    moved.attributes = "flags=graph y1=-2 y2=2 node=a color=4";
+    only('B', "v(b)").values = {10, 100, 410, 300};
+    stage(doc, records);
+    rx_error *e = nullptr; int ok = rx_commit(doc.doc, &e); checked(ok, e);
+    Document reopened(path);
+    auto again = read(reopened);
+    require(formatted(again) == formatted(records), "Edited graphs do not reopen as staged");
+    require(ids(again) == ids(records), "Edited graphs are no longer the same objects");
+    auto exported = [&]() {
+        const auto out = dir / "graphs.sch";
+        auto saved = room::Database::loadFromFile(path.string());
+        const auto &cell = saved.lib().cells().front();
+        { std::ofstream file(out); room::xschem::exportRecords(file, cell, *cell.findContent(room::ViewType::Schematic)); }
+        return bytes(out);
+    };
+    auto text = exported();
+    size_t count = 0;
+    for (auto at = text.find("flags=graph"); at != std::string::npos; at = text.find("flags=graph", at + 1)) ++count;
+    const auto zoomed = text.find("y2=3"), second = text.find("B 2 600 -400 1000 -100 {flags=graph y1=-2 y2=2 node=a color=4}"),
+               last = text.find("B 2 10 100 410 300 {flags=graph  y1 = 0 y2 = 1.6 color=4 color=5 node=\"v(b)\"}");
+    require(count == 3 && zoomed < second && second < last && last != std::string::npos, "Export lost, duplicated or reordered a graph:\n" + text);
+
+    // Delete the middle graph and draw a new one: Xschem appends it.
+    std::vector<Record> edited;
+    for (const auto &r : again) if (!(r.kind == 'B' && r.attributes.find("node=a") != std::string::npos)) edited.push_back(r);
+    Record added = room::xschem::parseRecord("B 2 2000 0 2400 200 {flags=graph node=new}");
+    edited.push_back(added);
+    stage(reopened, edited);
+    e = nullptr; ok = rx_commit(reopened.doc, &e); checked(ok, e);
+    Document third(path);
+    auto afterAdd = read(third);
+    require(boxes(afterAdd) == std::vector<std::string>{"flags=image 0", boxes(again)[1], "flags=graph 10", "flags=graph 2000"},
+            "Added graph is not the last box");
+
+    std::vector<Record> withoutGraphs;
+    for (const auto &r : afterAdd) if (!(r.kind == 'B' && r.attributes.find("flags=graph") != std::string::npos)) withoutGraphs.push_back(r);
+    stage(third, withoutGraphs);
+    e = nullptr; ok = rx_commit(third.doc, &e); checked(ok, e);
+    Document fourth(path);
+    require(formatted(read(fourth)) == formatted(withoutGraphs), "Deleting every graph does not reopen as staged");
+    text = exported();
+    require(text.find("flags=graph") == std::string::npos, "A deleted graph came back:\n" + text);
+    std::cout << "PASS converted text, G section and boxes reach Xschem exactly and in order; graphs edit, delete, add and save\n";
+}
+
+// Boxes added or pasted in the native editor keep Xschem's order (graphs are addressed by
+// position) when another ROOM tool later loads and saves the file compactly.
+void addedBoxesKeepOrder(const fs::path &source, const fs::path &dir)
+{
+    const auto path = dir / "added_boxes.room";
+    room::XschemImporter importer;
+    auto db = importer.importFile(source.string());
+    require(importer.errors().empty(), "Cannot import " + source.string());
+    db.saveToFile(path.string(), room::ViewType::Schematic);
+    auto starts = [](const std::vector<Record> &list) {
+        std::vector<int> out;
+        for (const auto &r : list) if (r.kind == 'B' && r.layer == 2) out.push_back(int(r.values[0]));
+        return out;
+    };
+    std::vector<Record> records;
+    {
+        Document doc(path);
+        records = read(doc);
+        const auto source = std::find_if(records.begin(), records.end(), [](const auto &r) { return r.attributes.find("node=a") != std::string::npos; });
+        require(source != records.end(), "No graph to paste");
+        Record pasted = *source;
+        pasted.values = {3000, -400, 3300, -100};
+        pasted.id = RX_LOCAL_ID | 1;
+        for (const auto &text : {"B 2 2000 0 2400 200 {flags=graph node=first}", "B 2 2500 0 2600 100 {flags=image image=new.png}"})
+            records.push_back(room::xschem::parseRecord(text));
+        records.push_back(pasted);
+        records.push_back(room::xschem::parseRecord("B 2 3500 0 3900 200 {flags=graph node=last}"));
+        stage(doc, records);
+        rx_error *e = nullptr; const int ok = rx_commit(doc.doc, &e); checked(ok, e);
+    }
+    const std::vector<int> staged = starts(records);
+    require(staged == std::vector<int>{0, 0, 500, 0, 2000, 2500, 3000, 3500}, "Unexpected staged boxes");
+    {
+        Document doc(path);
+        require(starts(read(doc)) == staged, "Added boxes do not reopen in staged order");
+    }
+    room::Database::loadFromFile(path.string()).saveToFile(path.string(), room::ViewType::Schematic);
+    Document doc(path);
+    const auto reopened = read(doc);
+    std::vector<int> exported;
+    {
+        const auto saved = room::Database::loadFromFile(path.string());
+        const auto &cell = saved.lib().cells().front();
+        std::ostringstream out;
+        room::xschem::exportRecords(out, cell, *cell.findContent(room::ViewType::Schematic));
+        std::istringstream lines(out.str());
+        for (std::string line; std::getline(lines, line);)
+            if (line.rfind("B 2 ", 0) == 0) exported.push_back(std::stoi(line.substr(4)));
+    }
+    require(starts(reopened) == staged && exported == staged,
+            "A compact save by another tool reorders boxes added in the native editor: " + formatted(reopened));
+    std::cout << "PASS boxes added or pasted natively keep their order through a compact save by another tool\n";
+}
+
 // All points of one label name are one net after a save, as the converter stores them: gnd.sym and
 // vdd.sym on separate wires and on a pin without a wire. The net keeps its id when edits rebuild
 // it, and a new label joins the net of its name.
@@ -1915,6 +2056,8 @@ int main(int argc, char **argv)
         pinsNamedAlike(fs::path(argv[1]));
         const fs::path fixtures = ROOM_NATIVE_FIXTURES;
         sharedNames(fixtures / "shared_names.sch", fs::path(argv[1]));
+        convertedGraphs(fixtures / "graphs_text_vhdl.sch", fs::path(argv[1]));
+        addedBoxesKeepOrder(fixtures / "graphs_text_vhdl.sch", fs::path(argv[1]));
         std::vector<fs::path> inputs(argv + 2, argv + argc);
         // Symbols with two pins of one name: Xschem joins wires through them (not pins touching).
         // Labels N$1 and net3 on separate wires: names like any other, joined as in Xschem.

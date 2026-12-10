@@ -231,14 +231,19 @@ bool readCoordToken(const std::string &text, std::size_t &pos, std::int64_t &val
     return true;
 }
 
-void writeCoord(std::ostream &out, std::int64_t value)
+void writeCoord(std::ostream &out, std::int64_t value, double dbuPerEditorUnit)
 {
-    const double coord = dbuToEditorUnits(value, g_dbuPerEditorUnit);
+    const double coord = dbuToEditorUnits(value, dbuPerEditorUnit);
     if (std::fabs(coord - std::llround(coord)) < 1e-9) {
         out << static_cast<std::int64_t>(std::llround(coord));
     } else {
         out << std::setprecision(12) << coord;
     }
+}
+
+void writeCoord(std::ostream &out, std::int64_t value)
+{
+    writeCoord(out, value, g_dbuPerEditorUnit);
 }
 
 std::string mapQucsSymbol(const std::string &qucsType)
@@ -1578,7 +1583,10 @@ void parseLineRecord(const std::string &raw, Block &block, std::uint32_t layerId
     block.shapes().push_back(Shape(path));
 }
 
-void parseTextRecord(const std::string &raw, Block &block, std::uint32_t layerId)
+// A text keeps Xschem's exact sizes and attributes as native fields (written back unchanged);
+// height (X size), rotate, mirror and sizeY stay for other tools. A text record without all its
+// fields is read as before and reported.
+void parseTextRecord(const std::string &raw, Block &block, std::uint32_t layerId, std::vector<std::string> &warnings)
 {
     if (raw.size() < 2 || raw[0] != 'T') {
         return;
@@ -1595,12 +1603,14 @@ void parseTextRecord(const std::string &raw, Block &block, std::uint32_t layerId
     int mirror = 0;
     double sizeX = 0.2;
     double sizeY = 0.2;
-    readCoordToken(raw, pos, x);
-    readCoordToken(raw, pos, y);
-    readIntToken(raw, pos, rotate);
-    readIntToken(raw, pos, mirror);
-    readDoubleToken(raw, pos, sizeX);
-    readDoubleToken(raw, pos, sizeY);
+    std::string attributes;
+    bool complete = readCoordToken(raw, pos, x);
+    complete = readCoordToken(raw, pos, y) && complete;
+    complete = readIntToken(raw, pos, rotate) && complete;
+    complete = readIntToken(raw, pos, mirror) && complete;
+    complete = readDoubleToken(raw, pos, sizeX) && complete;
+    complete = readDoubleToken(raw, pos, sizeY) && complete;
+    complete = extractBracedToken(raw, pos, attributes) && complete;
     Shape::TextData textData;
     textData.layerId = layerId;
     textData.position = Point{x, y};
@@ -1612,6 +1622,16 @@ void parseTextRecord(const std::string &raw, Block &block, std::uint32_t layerId
     std::ostringstream size = numberStream(); // std::to_string's "%f", in every locale
     size << std::fixed << std::setprecision(6) << sizeY;
     addProperty(shape.properties(), "sizeY", size.str());
+    if (complete) {
+        addProperty(shape.properties(), "xschem.native.attributes", attributes.substr(1, attributes.size() - 2));
+        addProperty(shape.properties(), "xschem.native.layer", "0");
+        addProperty(shape.properties(), "xschem.native.rotate", std::to_string(rotate));
+        addProperty(shape.properties(), "xschem.native.flip", std::to_string(mirror));
+        addProperty(shape.properties(), "xschem.native.sizeX", exactNumber(sizeX));
+        addProperty(shape.properties(), "xschem.native.sizeY", exactNumber(sizeY));
+    } else {
+        warnings.push_back("Incomplete Xschem text record, its sizes and attributes may change: " + raw.substr(0, 80));
+    }
     block.shapes().push_back(std::move(shape));
 }
 
@@ -1655,29 +1675,45 @@ void parsePolygonRecord(const std::string &raw, Block &block, std::uint32_t laye
     block.shapes().push_back(std::move(shape));
 }
 
-void parsePinRecord(const std::string &raw, Block &block, std::uint32_t layerId)
+// A B record. A graph box (isGraphBox) becomes a drawing rectangle whose native fields keep it
+// exactly, any other box a pin-layer rectangle with its attributes parsed; a layer 2 box (images,
+// frames: Xschem's rect[2], which also holds graphs) keeps its native fields too, so it is written
+// exactly and in order with the graphs. A box without all its coordinates is skipped and reported.
+void parseBoxRecord(const std::string &raw, Block &block, std::uint32_t drawingLayer, std::uint32_t pinLayer,
+                    std::vector<std::string> &warnings)
 {
-    if (raw.size() < 2 || raw[0] != 'B') {
-        return;
-    }
     std::size_t pos = 1;
-    int width = 0;
+    int layer = 0;
     std::int64_t x1 = 0;
     std::int64_t y1 = 0;
     std::int64_t x2 = 0;
     std::int64_t y2 = 0;
-    if (!readIntToken(raw, pos, width) || !readCoordToken(raw, pos, x1) || !readCoordToken(raw, pos, y1) ||
+    if (!readIntToken(raw, pos, layer) || !readCoordToken(raw, pos, x1) || !readCoordToken(raw, pos, y1) ||
         !readCoordToken(raw, pos, x2) || !readCoordToken(raw, pos, y2)) {
+        warnings.push_back("Skipping incomplete Xschem box: " + raw.substr(0, 80));
         return;
     }
-    Shape::RectData rect;
-    rect.layerId = layerId;
-    rect.box = Box{x1, y1, x2, y2};
-    Shape shape(rect);
-    addProperty(shape.properties(), "pinWidth", std::to_string(width));
     std::string attrs;
-    if (extractBracedToken(raw, pos, attrs)) {
+    const bool braced = extractBracedToken(raw, pos, attrs);
+    Shape::RectData rect;
+    rect.box = Box{x1, y1, x2, y2};
+    if (braced && isGraphBox(layer, attrs.substr(1, attrs.size() - 2))) {
+        rect.layerId = drawingLayer;
+        Shape shape(rect);
+        addProperty(shape.properties(), "xschem.native.attributes", attrs.substr(1, attrs.size() - 2));
+        addProperty(shape.properties(), "xschem.native.layer", std::to_string(layer));
+        block.shapes().push_back(std::move(shape));
+        return;
+    }
+    rect.layerId = pinLayer;
+    Shape shape(rect);
+    addProperty(shape.properties(), "pinWidth", std::to_string(layer));
+    if (braced) {
         parseAttrBlock(attrs, shape.properties());
+    }
+    if (layer == 2) {
+        addProperty(shape.properties(), "xschem.native.attributes", braced ? attrs.substr(1, attrs.size() - 2) : "");
+        addProperty(shape.properties(), "xschem.native.layer", "2");
     }
     block.shapes().push_back(std::move(shape));
 }
@@ -1723,6 +1759,11 @@ void parseMetadataRecord(char kind, const std::string &raw, Cell &cell, CellCont
     }
     std::vector<Property> props;
     parseAttrBlock(block, props);
+    if (kind == 'G') {
+        // Verbatim for the Xschem writer (VHDL code is no attribute list), which writes only this;
+        // the parse into cell properties below is for other tools. The last G wins, as in Xschem.
+        setProperty(content.properties(), std::string(kSectionPrefix) + "g", block.substr(1, block.size() - 2));
+    }
     if (kind == 'G' || kind == 'K') {
         std::vector<Property> &target = (kind == 'G') ? cell.properties() : content.properties();
         for (Property &prop : props) {
@@ -2752,10 +2793,99 @@ void copyAllSectionLinesIfMissing(std::vector<Property> &dest, const std::vector
     }
 }
 
+bool isGraphBox(int layer, const std::string &attributes)
+{
+    if (layer != 2) {
+        return false;
+    }
+    const std::vector<Property> props = parseAttributes(attributes);
+    const std::string *flags = findProperty(props, "flags");
+    return flags != nullptr && flags->find("graph") != std::string::npos;
+}
+
+bool isLayer2Box(const Shape &shape)
+{
+    const std::string *layer = findProperty(shape.properties(), "xschem.native.layer");
+    return shape.rect() != nullptr && layer != nullptr &&
+           findProperty(shape.properties(), "xschem.native.attributes") != nullptr &&
+           integerField<int>("xschem.native.layer", *layer) == 2;
+}
+
+bool isGraphShape(const Shape &shape)
+{
+    return isLayer2Box(shape) && isGraphBox(2, *findProperty(shape.properties(), "xschem.native.attributes"));
+}
+
 bool isValidGraphRecord(const std::string &record)
 {
-    return !record.empty() && record.find("B 2 ") != std::string::npos && record.find("flags=graph") != std::string::npos;
+    const std::size_t open = record.find('{');
+    const std::size_t close = record.rfind('}');
+    return record.rfind("B 2 ", 0) == 0 && open != std::string::npos && close != std::string::npos && open < close &&
+           isGraphBox(2, record.substr(open + 1, close - open - 1));
 }
+
+namespace {
+
+// Sorts shapes by a stored position (kPropWireIndex, kPropBoxIndex); shapes without one keep their
+// order after the others. Throws on a position that is not a whole number.
+void sortByPosition(std::vector<const Shape *> &shapes, const char *property)
+{
+    std::vector<std::pair<std::optional<std::uint64_t>, const Shape *>> keyed;
+    for (const Shape *shape : shapes) {
+        const std::string *value = findProperty(shape->properties(), property);
+        keyed.emplace_back(value ? std::optional<std::uint64_t>(integerField<std::uint64_t>(property, *value))
+                                 : std::nullopt,
+                           shape);
+    }
+    std::stable_sort(keyed.begin(), keyed.end(), [](const auto &a, const auto &b) {
+        return a.first && (!b.first || *a.first < *b.first);
+    });
+    for (std::size_t k = 0; k < shapes.size(); ++k) {
+        shapes[k] = keyed[k].second;
+    }
+}
+
+// Shapes in the order Xschem holds them: layer 2 boxes by their position (kPropBoxIndex), those
+// without one (saved by an earlier native editor) after them; other shapes as stored.
+std::vector<const Shape *> xschemOrder(const Block &block)
+{
+    std::vector<const Shape *> shapes;
+    std::vector<const Shape *> boxes;
+    std::vector<std::size_t> slots;
+    for (const Shape &shape : block.shapes()) {
+        if (isLayer2Box(shape)) {
+            slots.push_back(shapes.size());
+            boxes.push_back(&shape);
+        }
+        shapes.push_back(&shape);
+    }
+    sortByPosition(boxes, kPropBoxIndex);
+    for (std::size_t k = 0; k < slots.size(); ++k) {
+        shapes[slots[k]] = boxes[k];
+    }
+    return shapes;
+}
+
+// The B record of the graph shape Xschem holds last, if the view has graph shapes.
+std::optional<std::string> lastGraphRecord(const Block &block, double dbuPerEditorUnit)
+{
+    const std::vector<const Shape *> order = xschemOrder(block);
+    const auto last = std::find_if(order.rbegin(), order.rend(), [](const Shape *shape) { return isGraphShape(*shape); });
+    if (last == order.rend()) {
+        return std::nullopt;
+    }
+    const Box &box = (*last)->rect()->box;
+    std::ostringstream out = numberStream();
+    out << "B 2";
+    for (const std::int64_t value : {box.llx, box.lly, box.urx, box.ury}) {
+        out << ' ';
+        writeCoord(out, value, dbuPerEditorUnit);
+    }
+    out << " {" << *findProperty((*last)->properties(), "xschem.native.attributes") << '}';
+    return out.str();
+}
+
+} // namespace
 
 void removeInvalidGraphProperties(std::vector<Property> &props)
 {
@@ -2967,8 +3097,15 @@ void syncDualToolGraphProperties(Block &block, CellContent &content, GraphSyncDi
 {
     std::vector<Property> &properties = content.properties();
     removeInvalidGraphProperties(properties);
+    const std::optional<std::string> shapeGraph = lastGraphRecord(block, effectiveDbuPerEditorUnit(content));
     const std::string *graphProp = findProperty(properties, "section.graph");
-    const bool hasGraph = graphProp != nullptr && isValidGraphRecord(*graphProp);
+    const bool storedGraph = graphProp != nullptr && isValidGraphRecord(*graphProp);
+    const bool hasGraph = shapeGraph || storedGraph;
+    // Only a copy for older builds: derived from the graph shapes, dropped once none is left.
+    const bool diagramsCopy = content.sourceInfo().format() == "xschem" && !storedGraph;
+    if (diagramsCopy && !shapeGraph) {
+        replaceSectionLines(properties, "section.Diagrams", {});
+    }
     std::vector<std::string> diagramLines = collectSectionLines(properties, "section.Diagrams");
     const bool hasDiagrams = !diagramLines.empty();
 
@@ -2981,15 +3118,15 @@ void syncDualToolGraphProperties(Block &block, CellContent &content, GraphSyncDi
         || (direction == GraphSyncDirection::DeriveMissing && hasDiagrams && !hasGraph);
     const bool updateDiagramsFromGraph =
         direction == GraphSyncDirection::FromXschemGraph
-        || (direction == GraphSyncDirection::DeriveMissing && hasGraph && !hasDiagrams);
+        || (direction == GraphSyncDirection::DeriveMissing && hasGraph && (!hasDiagrams || diagramsCopy));
 
-    if (updateGraphFromDiagrams && hasDiagrams) {
+    if (updateGraphFromDiagrams && hasDiagrams && !shapeGraph) {
         if (std::optional<std::string> graph = buildGraphRecordFromQucsDiagram(block, content)) {
             replaceSingletonProperty(properties, "section.graph", *graph);
         }
     }
     if (updateDiagramsFromGraph) {
-        const std::string *graph = findProperty(properties, "section.graph");
+        const std::string *graph = shapeGraph ? &*shapeGraph : findProperty(properties, "section.graph");
         if (graph != nullptr && !graph->empty()) {
             if (hasDiagrams && direction == GraphSyncDirection::FromXschemGraph) {
                 updateDiagramRectFromGraphRecord(diagramLines, *graph, block);
@@ -3293,17 +3430,13 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
             parseLineRecord(raw, block, drawingLayer);
             break;
         case 'T':
-            parseTextRecord(raw, block, labelLayer);
+            parseTextRecord(raw, block, labelLayer, warnings);
             break;
         case 'P':
             parsePolygonRecord(raw, block, drawingLayer);
             break;
         case 'B':
-            if (raw.find("flags=graph") != std::string::npos) {
-                setProperty(content.properties(), "section.graph", raw);
-            } else {
-                parsePinRecord(raw, block, pinLayer);
-            }
+            parseBoxRecord(raw, block, drawingLayer, pinLayer, warnings);
             break;
         case 'A':
             parseArcRecord(raw, block, drawingLayer);
@@ -3323,8 +3456,6 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
     if (content.dbuPerEditorUnit() <= 0.0) {
         content.setDbuPerEditorUnit(g_dbuPerEditorUnit);
     }
-    removeInvalidGraphProperties(content.properties());
-    syncDualToolGraphProperties(block, content, GraphSyncDirection::FromXschemGraph);
 }
 
 namespace {
@@ -3364,6 +3495,8 @@ void writeRecords(std::ostream &out, std::vector<std::uint64_t> &ids, const Cell
     if (working.viewType() == ViewType::Symbol && isAnalogLibControllerSymbol(cell.name())) {
         // Xschem applies type/format from K (not G) for netlist_commands.
         writeSectionRecord(out, 'G', "");
+    } else if (const std::string *sectionG = findProperty(working.properties(), std::string(kSectionPrefix) + "g")) {
+        writeSectionRecord(out, 'G', *sectionG);
     } else if (!cell.properties().empty()) {
         out << 'G' << ' ' << formatAttrBlock(cell.properties()) << '\n';
     } else {
@@ -3397,13 +3530,16 @@ void writeRecords(std::ostream &out, std::vector<std::uint64_t> &ids, const Cell
     writeSectionRecord(out, 'E', sectionE ? *sectionE : "");
     ids.insert(ids.end(), 3, 0);
 
+    // Graph shapes are written with the other shapes; a Qucs diagram or section.graph only for views
+    // without them.
     std::optional<std::string> graphRecord;
-    if (fromQucs) {
+    const bool graphShapes = std::any_of(block.shapes().begin(), block.shapes().end(), isGraphShape);
+    if (fromQucs && !graphShapes) {
         if (std::optional<std::string> fromDiagram = buildGraphRecordFromQucsDiagram(block, working)) {
             graphRecord = std::move(fromDiagram);
         }
     }
-    if (!graphRecord) {
+    if (!graphRecord && !graphShapes) {
         if (const std::string *storedGraph = findProperty(working.properties(), "section.graph")) {
             if (isValidGraphRecord(*storedGraph)) {
                 graphRecord = *storedGraph;
@@ -3427,14 +3563,7 @@ void writeRecords(std::ostream &out, std::vector<std::uint64_t> &ids, const Cell
         orderedShapes.push_back(&shape);
     }
     // Wires in source order (kPropWireIndex): compact storage may have regrouped them.
-    std::stable_sort(orderedShapes.begin(), orderedShapes.end(), [](const Shape *a, const Shape *b) {
-        const std::string *left = findProperty(a->properties(), kPropWireIndex);
-        const std::string *right = findProperty(b->properties(), kPropWireIndex);
-        if (left == nullptr || right == nullptr) {
-            return left != nullptr && right == nullptr;
-        }
-        return std::stoull(*left) < std::stoull(*right);
-    });
+    sortByPosition(orderedShapes, kPropWireIndex);
     for (const Shape *ordered : orderedShapes) {
         const Shape &shape = *ordered;
         if (layerPurpose(working, shapeLayerId(shape)) != LayerPurpose::Wire) {
@@ -3472,7 +3601,8 @@ void writeRecords(std::ostream &out, std::vector<std::uint64_t> &ids, const Cell
         ids.push_back(wireIds[i]);
     }
 
-    for (const Shape &shape : working.block().shapes()) {
+    for (const Shape *ordered : xschemOrder(working.block())) {
+        const Shape &shape = *ordered;
         const LayerPurpose purpose = layerPurpose(working, shapeLayerId(shape));
         if (purpose == LayerPurpose::Wire) {
             continue;

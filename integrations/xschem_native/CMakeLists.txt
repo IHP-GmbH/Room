@@ -22,6 +22,7 @@ if(ROOM_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/header_sections.sch
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/text_and_graphics.sch
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/device_attributes.sch
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/graphs_text_vhdl.sch
         ${ROOM_XSCHEM_ORACLE_INPUTS})
     set_tests_properties(xschem_native PROPERTIES LABELS "xschem;native" TIMEOUT 60
         ENVIRONMENT "XSCHEM_LIBRARY_PATH=${ROOM_ROOT}/tests/fixtures/xschem_library/devices:${ROOM_ROOT}/tests/fixtures/xschem_library")

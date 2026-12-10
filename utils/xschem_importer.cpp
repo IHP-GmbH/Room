@@ -167,8 +167,15 @@ Database XschemImporter::importTextInto(Database db, const std::vector<std::stri
         m_errors.push_back(error.what());
         return db;
     }
-    // Compact geometry can reorder paths. Wire order decides the netlister's #netN numbers, so the
-    // exporter writes wires back in source order.
+    // Compact geometry can reorder shapes. Xschem addresses layer 2 boxes by position (graphs:
+    // `getprop rect 2 0`), so the exporter writes them back in source order.
+    std::size_t boxIndex = 0;
+    for (Shape &shape : content.block().shapes()) {
+        if (xschem::isLayer2Box(shape)) {
+            shape.properties().push_back({xschem::kPropBoxIndex, std::to_string(boxIndex++)});
+        }
+    }
+    // Wire order decides the netlister's #netN numbers, so the exporter writes wires back in source order.
     if (readSymbols) {
         std::size_t wireIndex = 0;
         for (Shape &shape : content.block().shapes()) {
@@ -182,6 +189,10 @@ Database XschemImporter::importTextInto(Database db, const std::vector<std::stri
         content.properties().push_back({xschem::kPropSourcePath, sourcePath});
     }
     content.properties().push_back({xschem::kPropSourceExt, extension});
+    // Builds that read no graph shapes find the Qucs diagram of the last graph where they stored it.
+    if (content.sourceInfo().format() == "xschem") {
+        xschem::syncDualToolGraphProperties(content.block(), content, xschem::GraphSyncDirection::FromXschemGraph);
+    }
 
     for (const LayerSpec &layer : content.layers()) {
         bool found = false;

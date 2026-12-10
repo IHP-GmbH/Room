@@ -1204,6 +1204,9 @@ std::vector<std::string> symbolLinesFromBlock(const CellContent &content, double
             if (rect == nullptr) {
                 break;
             }
+            if (room::xschem::isGraphShape(shape)) {
+                break;
+            }
             if (purpose == LayerPurpose::Pin) {
                 const std::int64_t cx = toQucsCoord((rect->box.llx + rect->box.urx) / 2, dbuPerEditorUnit);
                 const std::int64_t cy = toQucsCoord((rect->box.lly + rect->box.ury) / 2, dbuPerEditorUnit);
