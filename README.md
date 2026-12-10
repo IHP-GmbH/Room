@@ -1,10 +1,8 @@
 <p align="center">
   <img src="docs/room-logo.png" alt="ROOM logo" width="220">
-  &nbsp;&nbsp;&nbsp;
-  <a href="docs/room-demo.mp4" title="Full demo (MP4)">
-    <img src="docs/room-demo.gif" alt="ROOM demo" width="480">
-  </a>
 </p>
+
+https://github.com/user-attachments/assets/40eb6fa4-edb8-494c-ab57-e7a4693bacd3
 
 <p align="center">
   Open-source IC layout and schematic database<br>
