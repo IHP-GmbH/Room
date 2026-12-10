@@ -15,8 +15,9 @@ if not exist "%WORK_DIR%" mkdir "%WORK_DIR%"
 set "SAMPLE_GEN=%BUILD%\make_sample_gds.exe"
 if not exist "%SAMPLE_GEN%" set "SAMPLE_GEN=%BUILD%\make_sample_gds"
 if exist "%SAMPLE_GEN%" (
-  echo === Generate testdata/sample.gds ===
-  "%SAMPLE_GEN%" "%INPUT_GDS%"
+  set "INPUT_GDS=%WORK_DIR%\sample.gds"
+  echo === Generate sample.gds in %WORK_DIR% ===
+  "%SAMPLE_GEN%" "%WORK_DIR%\sample.gds"
   echo.
 )
 
