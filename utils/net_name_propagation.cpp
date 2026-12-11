@@ -377,12 +377,21 @@ std::vector<NetAnchor> collectNetAnchors(const Block &block, const PrimitiveReso
     return anchors;
 }
 
+bool isGroundAnchorName(const std::string &name)
+{
+    return name == "GND" || name == "gnd" || name == "0";
+}
+
 void applyAnchorsToWireProps(const std::vector<NetAnchor> &anchors, double dbuPerEditorUnit,
                              std::vector<Shape::PathData> &wirePaths,
                              std::vector<std::vector<Property>> &wireProps)
 {
     const std::int64_t snapTol = editorUnitsToDbu(3.0, dbuPerEditorUnit);
     const std::int64_t reachTol = editorUnitsToDbu(40.0, dbuPerEditorUnit);
+    // Mid-segment ground hits with a large reachTol poison unrelated nets: a Pac signal
+    // dogleg that passes within ~40 editor units of another Pac's GND becomes "gnd"
+    // globally (SPICE node 0). Ground may only label wires at endpoints.
+    const std::int64_t groundSegTol = snapTol;
 
     for (std::size_t i = 0; i < wirePaths.size() && i < wireProps.size(); ++i) {
         const std::vector<Point> &pts = wirePaths[i].points;
@@ -395,9 +404,11 @@ void applyAnchorsToWireProps(const std::vector<NetAnchor> &anchors, double dbuPe
         }
 
         for (const NetAnchor &anchor : anchors) {
+            const bool ground = isGroundAnchorName(anchor.name);
+            const std::int64_t segTol = ground ? groundSegTol : reachTol;
             const bool touches = pointNear(pts.front(), anchor.position, snapTol)
                 || pointNear(pts.back(), anchor.position, snapTol)
-                || pointOnWireSegment(anchor.position, pts.front(), pts.back(), reachTol);
+                || pointOnWireSegment(anchor.position, pts.front(), pts.back(), segTol);
             if (!touches) {
                 continue;
             }
@@ -609,7 +620,7 @@ bool isCanonicalAnalogPrimitive(const std::string &type)
         || type == "Vpulse" || type == "Vexp" || type == "Vrect" || type == "Vfile" || type == "Vpwl" || type == "Varith"
         || type == "Idc" || type == "Iac" || type == "Ipulse" || type == "Iexp" || type == "Irect" || type == "Ifile"
         || type == "Ipwl" || type == "Iarith" || type == "INCLSCR" || type == "SpiceLib" || type == ".TR"
-        || type == "Port";
+        || type == "Port" || type == "Pac";
 }
 
 } // namespace
@@ -650,9 +661,16 @@ void canonicalizeBlockPrimitives(Block &block, const PrimitiveResolver *resolver
             ref = "commonLib/lab_pin.symbol.room";
         } else if (canonical == "GND") {
             ref = "analogLib/GND.symbol.room";
+        } else if (canonical == "Pac") {
+            ref = "analogLib/Pac.symbol.room";
         }
 
-        const ResolvedPrimitive resolved = resolver->resolveReference(ref);
+        ResolvedPrimitive resolved = resolver->resolveReference(ref);
+        // Fall back to commonLib spellings used by Xschem trees (gnd / vsource).
+        if (!resolved.found && canonical == "GND") {
+            ref = "commonLib/gnd.symbol.room";
+            resolved = resolver->resolveReference(ref);
+        }
         if (resolved.found) {
             setProperty(inst.properties(), "core.primitive", resolved.logicalRef.empty() ? ref : resolved.logicalRef);
         } else {
