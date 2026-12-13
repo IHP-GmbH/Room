@@ -1791,39 +1791,19 @@ static bool parseOneRecord(OasCursor &c,
     }
     case 7:  { std::string s; if (!readNString(c, s)) goto done_fail; goto done_ok; }
     case 8:  { std::string s; std::uint64_t rn = 0; if (!readNString(c, s)) goto done_fail; if (!readUInt(c, rn)) goto done_fail; goto done_ok; }
+    // OASIS records 9/10 are PROPSTRING (property-value strings), not CELLNAME.
+    // Binding them into cellNameByRef / nextCellNameRef made KLayout PCell metadata
+    // (e.g. "LIB=Basic", "P(Cmax)='8p'") steal cell-name refs. See issue #13.
     case 9: {
         std::string s;
         if (!readAString(c, s)) goto done_fail;
-
-        const std::uint64_t rn = st.nextCellNameRef++;
-        st.cellNameByRef.emplace(rn, s);
-
-        if (isLikelyValidCellName(s)) {
-            noteHierarchyCell(st, out, s);
-        }
-
-#ifdef OAS_DEBUG
-#endif
         goto done_ok;
     }
-
     case 10: {
         std::string s;
         std::uint64_t rn = 0;
         if (!readAString(c, s)) goto done_fail;
         if (!readUInt(c, rn)) goto done_fail;
-
-        st.cellNameByRef.emplace(rn, s);
-        if (st.nextCellNameRef <= rn) {
-            st.nextCellNameRef = rn + 1;
-        }
-
-        if (isLikelyValidCellName(s)) {
-            noteHierarchyCell(st, out, s);
-        }
-
-#ifdef OAS_DEBUG
-#endif
         goto done_ok;
     }
 
