@@ -376,17 +376,21 @@ void commitElem(LibAcc &lib, CellAcc &cell, Elem &elem)
         if (elem.kind == ElemKind::Aref) {
             inst.columns = elem.columns == 0 ? 1 : elem.columns;
             inst.rows = elem.rows == 0 ? 1 : elem.rows;
-            const std::int64_t colDx = (elem.points.size() >= 2 && inst.columns > 1)
-                                           ? (static_cast<std::int64_t>(elem.points[1].x) - inst.x) / (inst.columns - 1)
+            const std::int64_t colDx = (elem.points.size() >= 2 && inst.columns > 0)
+                                           ? (static_cast<std::int64_t>(elem.points[1].x) - inst.x)
+                                                 / static_cast<std::int64_t>(inst.columns)
                                            : 0;
-            const std::int64_t colDy = (elem.points.size() >= 2 && inst.columns > 1)
-                                           ? (static_cast<std::int64_t>(elem.points[1].y) - inst.y) / (inst.columns - 1)
+            const std::int64_t colDy = (elem.points.size() >= 2 && inst.columns > 0)
+                                           ? (static_cast<std::int64_t>(elem.points[1].y) - inst.y)
+                                                 / static_cast<std::int64_t>(inst.columns)
                                            : 0;
-            const std::int64_t rowDx = (elem.points.size() >= 3 && inst.rows > 1)
-                                           ? (static_cast<std::int64_t>(elem.points[2].x) - inst.x) / (inst.rows - 1)
+            const std::int64_t rowDx = (elem.points.size() >= 3 && inst.rows > 0)
+                                           ? (static_cast<std::int64_t>(elem.points[2].x) - inst.x)
+                                                 / static_cast<std::int64_t>(inst.rows)
                                            : 0;
-            const std::int64_t rowDy = (elem.points.size() >= 3 && inst.rows > 1)
-                                           ? (static_cast<std::int64_t>(elem.points[2].y) - inst.y) / (inst.rows - 1)
+            const std::int64_t rowDy = (elem.points.size() >= 3 && inst.rows > 0)
+                                           ? (static_cast<std::int64_t>(elem.points[2].y) - inst.y)
+                                                 / static_cast<std::int64_t>(inst.rows)
                                            : 0;
             inst.stepX = colDx != 0 ? colDx : rowDx;
             inst.stepY = rowDy != 0 ? rowDy : colDy;

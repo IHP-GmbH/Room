@@ -446,17 +446,17 @@ public:
                     const std::uint32_t rows = draft.rows == 0 ? 1 : draft.rows;
                     const std::int64_t originX = draft.points.empty() ? 0 : draft.points.front().x;
                     const std::int64_t originY = draft.points.empty() ? 0 : draft.points.front().y;
-                    const std::int64_t colDx = (draft.points.size() >= 2 && columns > 1)
-                                                  ? (draft.points[1].x - originX) / (columns - 1)
+                    const std::int64_t colDx = (draft.points.size() >= 2 && columns > 0)
+                                                  ? (draft.points[1].x - originX) / static_cast<std::int64_t>(columns)
                                                   : 0;
-                    const std::int64_t colDy = (draft.points.size() >= 2 && columns > 1)
-                                                  ? (draft.points[1].y - originY) / (columns - 1)
+                    const std::int64_t colDy = (draft.points.size() >= 2 && columns > 0)
+                                                  ? (draft.points[1].y - originY) / static_cast<std::int64_t>(columns)
                                                   : 0;
-                    const std::int64_t rowDx = (draft.points.size() >= 3 && rows > 1)
-                                                  ? (draft.points[2].x - originX) / (rows - 1)
+                    const std::int64_t rowDx = (draft.points.size() >= 3 && rows > 0)
+                                                  ? (draft.points[2].x - originX) / static_cast<std::int64_t>(rows)
                                                   : 0;
-                    const std::int64_t rowDy = (draft.points.size() >= 3 && rows > 1)
-                                                  ? (draft.points[2].y - originY) / (rows - 1)
+                    const std::int64_t rowDy = (draft.points.size() >= 3 && rows > 0)
+                                                  ? (draft.points[2].y - originY) / static_cast<std::int64_t>(rows)
                                                   : 0;
                     if (columns > 1 || rows > 1) {
                         inst.setArray(columns, rows, colDx, rowDy, colDy, rowDx);

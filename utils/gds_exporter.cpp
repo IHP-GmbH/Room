@@ -29,7 +29,9 @@ constexpr std::uint16_t GDS_ENDSTR   = 0x0700;
 constexpr std::uint16_t GDS_BOUNDARY = 0x0800;
 constexpr std::uint16_t GDS_PATH     = 0x0900;
 constexpr std::uint16_t GDS_SREF     = 0x0A00;
+constexpr std::uint16_t GDS_AREF     = 0x0B00;
 constexpr std::uint16_t GDS_TEXT     = 0x0C00;
+constexpr std::uint16_t GDS_COLROW   = 0x1302;
 constexpr std::uint16_t GDS_TEXTTYPE = 0x1602;
 constexpr std::uint16_t GDS_LAYER    = 0x0D02;
 constexpr std::uint16_t GDS_DATATYPE = 0x0E02;
@@ -407,11 +409,27 @@ void writeShape(FILE *f, const std::vector<LayerSpec> &layers, const Shape &shap
     }
 }
 
-void writeInstance(FILE *f, const Instance &inst)
+void writeColRow(FILE *f, std::uint32_t columns, std::uint32_t rows)
 {
-    writeEmptyRec(f, GDS_SREF);
-    writeString(f, GDS_SNAME, inst.cellName());
-    const Transform &t = inst.transform();
+    auto clamp16 = [](std::uint32_t v) -> std::int16_t {
+        if (v > 32767) {
+            return 32767;
+        }
+        return static_cast<std::int16_t>(v);
+    };
+    const std::int16_t cols = clamp16(columns == 0 ? 1 : columns);
+    const std::int16_t rws = clamp16(rows == 0 ? 1 : rows);
+    const std::uint8_t data[4] = {
+        static_cast<std::uint8_t>((cols >> 8) & 0xFF),
+        static_cast<std::uint8_t>(cols & 0xFF),
+        static_cast<std::uint8_t>((rws >> 8) & 0xFF),
+        static_cast<std::uint8_t>(rws & 0xFF),
+    };
+    writeRec(f, GDS_COLROW, data, 4);
+}
+
+void writeStransMagAngle(FILE *f, const Transform &t)
+{
     std::uint16_t strans = 0;
     double angleDegrees = 0.0;
     orientToGdsStransAngle(t.orient, strans, angleDegrees);
@@ -425,9 +443,46 @@ void writeInstance(FILE *f, const Instance &inst)
     if (angleDegrees != 0.0) {
         writeGdsReal(f, GDS_ANGLE, angleDegrees);
     }
-    writeXY(f, {Point{t.x, t.y}});
+}
+
+void writeSrefAt(FILE *f, const Instance &inst, Point pos)
+{
+    writeEmptyRec(f, GDS_SREF);
+    writeString(f, GDS_SNAME, inst.cellName());
+    writeStransMagAngle(f, inst.transform());
+    writeXY(f, {pos});
     writeGdsProperties(f, inst.properties());
     writeEmptyRec(f, GDS_ENDEL);
+}
+
+void writeInstance(FILE *f, const Instance &inst)
+{
+    const Transform &t = inst.transform();
+    if (inst.columns() > 1 || inst.rows() > 1) {
+        const std::uint32_t columns = inst.columns() == 0 ? 1 : inst.columns();
+        const std::uint32_t rows = inst.rows() == 0 ? 1 : inst.rows();
+        writeEmptyRec(f, GDS_AREF);
+        writeString(f, GDS_SNAME, inst.cellName());
+        writeStransMagAngle(f, t);
+        writeColRow(f, columns, rows);
+        // GDSII AREF XY: origin, origin + n*column, origin + m*row (one past last).
+        const Point p0{t.x, t.y};
+        const Point p1{t.x + static_cast<std::int64_t>(columns) * inst.stepX(),
+                       t.y + static_cast<std::int64_t>(columns) * inst.colY()};
+        const Point p2{t.x + static_cast<std::int64_t>(rows) * inst.rowX(),
+                       t.y + static_cast<std::int64_t>(rows) * inst.stepY()};
+        writeXY(f, {p0, p1, p2});
+        writeGdsProperties(f, inst.properties());
+        writeEmptyRec(f, GDS_ENDEL);
+        return;
+    }
+    if (inst.offsets().size() > 1) {
+        for (const Point &off : inst.offsets()) {
+            writeSrefAt(f, inst, Point{t.x + off.x, t.y + off.y});
+        }
+        return;
+    }
+    writeSrefAt(f, inst, Point{t.x, t.y});
 }
 
 void writeCell(FILE *f, const std::vector<LayerSpec> &layers, const Cell &cell)
