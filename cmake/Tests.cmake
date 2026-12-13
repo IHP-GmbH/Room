@@ -88,6 +88,9 @@ if(ROOM_BUILD_TESTS)
     add_executable(gds_array_roundtrip tests/gds_array_roundtrip.cpp)
     target_link_libraries(gds_array_roundtrip PRIVATE room_utils)
 
+    add_executable(gds_units_roundtrip tests/gds_units_roundtrip.cpp)
+    target_link_libraries(gds_units_roundtrip PRIVATE room_utils)
+
     add_executable(room_json_roundtrip tests/room_json_roundtrip.cpp)
     target_link_libraries(room_json_roundtrip PRIVATE room_utils)
 
@@ -145,6 +148,16 @@ if(ROOM_BUILD_TESTS)
     )
     set_tests_properties(gds_array_roundtrip PROPERTIES
         LABELS "gds;array"
+        TIMEOUT 30
+    )
+
+    add_test(
+        NAME gds_units_roundtrip
+        COMMAND gds_units_roundtrip "${_ctest_out}"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(gds_units_roundtrip PROPERTIES
+        LABELS "gds;units"
         TIMEOUT 30
     )
     set_tests_properties(gds_properties_roundtrip PROPERTIES

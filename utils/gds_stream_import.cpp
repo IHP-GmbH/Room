@@ -1240,9 +1240,8 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
         switch (recType) {
         case GDS_UNITS:
             if (payloadLen >= 16) {
-                const double userPerDbu = readGdsReal(payload);
-                const double metersPerUser = readGdsReal(payload + 8);
-                const double metersPerDbu = userPerDbu * metersPerUser;
+                // GDSII UNITS: [0] size of one dbu in user units, [1] size of one dbu in meters.
+                const double metersPerDbu = readGdsReal(payload + 8);
                 if (metersPerDbu > 0.0) {
                     lib.dbuPerMicron = 1e-6 / metersPerDbu;
                 }

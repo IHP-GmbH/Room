@@ -257,11 +257,11 @@ void writeUnits(FILE *f, double dbuPerMicron)
         dbuPerMicron = 1000.0;
     }
     const double dbuMeters = 1e-6 / dbuPerMicron;
-    const double dbuPerUser = 0.001;
-    const double userMeters = dbuMeters / dbuPerUser;
+    // User unit is 1 µm: first real is dbu in user units, second is dbu in meters.
+    const double userUnitsPerDbu = 1.0 / dbuPerMicron;
     std::uint8_t data[16];
-    encodeGdsReal(dbuPerUser, data);
-    encodeGdsReal(userMeters, data + 8);
+    encodeGdsReal(userUnitsPerDbu, data);
+    encodeGdsReal(dbuMeters, data + 8);
     writeRec(f, GDS_UNITS, data, 16);
 }
 
