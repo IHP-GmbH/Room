@@ -61,6 +61,9 @@ if(ROOM_BUILD_TESTS)
     add_executable(touchstone_to_spice_unit tests/touchstone_to_spice_unit.cpp)
     target_link_libraries(touchstone_to_spice_unit PRIVATE room_utils)
 
+    add_executable(em_model_relative_snp tests/em_model_relative_snp.cpp)
+    target_link_libraries(em_model_relative_snp PRIVATE room_utils)
+
     add_executable(curved_boundary_unit tests/curved_boundary_unit.cpp)
     target_link_libraries(curved_boundary_unit PRIVATE room_utils)
 
@@ -344,6 +347,16 @@ if(ROOM_BUILD_TESTS)
     )
     set_tests_properties(touchstone_to_spice_unit PROPERTIES
         LABELS "room;emmodel;spice"
+        TIMEOUT 30
+    )
+
+    add_test(
+        NAME em_model_relative_snp
+        COMMAND em_model_relative_snp
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(em_model_relative_snp PROPERTIES
+        LABELS "room;emmodel;snp"
         TIMEOUT 30
     )
 
