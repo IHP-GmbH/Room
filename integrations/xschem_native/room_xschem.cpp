@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <functional>
 #include <iomanip>
+#include <limits>
 #include <fstream>
 #include <locale>
 #include <memory>
@@ -193,11 +194,7 @@ template <class T> T numberField(const room::Property &p)
             throw std::runtime_error("Invalid number in " + p.name + ": '" + p.value + "'");
         return static_cast<T>(value);
     } else {
-        T value{};
-        const auto [end, status] = std::from_chars(p.value.data(), p.value.data() + p.value.size(), value);
-        if (status != std::errc() || end != p.value.data() + p.value.size())
-            throw std::runtime_error("Invalid number in " + p.name + ": '" + p.value + "'");
-        return value;
+        return room::xschem::integerField<T>(p.name, p.value);
     }
 }
 
@@ -241,11 +238,15 @@ void preflight(const room::Lib &lib, const room::CellContent &view)
                 }
                 if (p.name == "xschem.native.sizeX" || p.name == "xschem.native.sizeY") {
                     const double value = numberField<double>(p);
-                    if (!std::isfinite(value) || value <= 0) throw std::runtime_error("Invalid native metadata: " + p.name + " = " + p.value);
+                    if (!std::isfinite(value)) throw std::runtime_error("Invalid native metadata: " + p.name + " = " + p.value);
                 }
             }
         }
 
+        for (const auto &p : props) if (p.name == room::xschem::kPropBoxIndex) {
+            if (!room::xschem::isLayer2Box(s)) throw std::runtime_error(std::string("Shape property cannot be represented by Xschem: ") + p.name);
+            numberField<std::uint64_t>(p);
+        }
         const bool native = hasProperty(props, "xschem.native.attributes");
         if (!native) {
             for (const auto &p : props) {
@@ -435,13 +436,15 @@ Fresh convert(const Record &r, double dbuPerEditorUnit, bool withSymbols)
         out.instance = block.instances()[0];
     } else {
         if (block.shapes().size() != 1 || !block.instances().empty())
-            throw std::runtime_error("Xschem object cannot be represented as one ROOM shape (graph boxes are unsupported): " + describe(r));
+            throw std::runtime_error("Xschem object cannot be represented as one ROOM shape: " + describe(r));
         out.shape = block.shapes()[0];
         out.layer = content.layers().at(layerOf(*out.shape));
     }
     // Values from the strict attribute grammar: malformed or duplicate attributes refuse instead of
-    // being read leniently by the converter.
-    if (std::string("CNBA").find(r.kind) != std::string::npos) {
+    // being read leniently by the converter. Graph boxes keep their attributes verbatim only, so
+    // what Xschem reads (spaces around '=', repeated keys) is kept as it is.
+    const bool graph = r.kind == 'B' && room::xschem::isGraphBox(r.layer, r.attributes);
+    if (std::string("CNBA").find(r.kind) != std::string::npos && !graph) {
         auto &props = out.instance ? out.instance->properties() : out.shape->properties();
         for (const auto &[key, value] : attributeList(r.attributes))
             for (auto &p : props) if (p.name == key) p.value = value;
@@ -542,6 +545,44 @@ std::vector<Item> arrange(const std::vector<Item> &items, const std::vector<Reco
     for (auto &[position, item] : placed) result.push_back(item);
     result.insert(result.end(), last.begin(), last.end());
     return result;
+}
+
+// Gives every layer 2 box (isLayer2Box) of the saved block a position (kPropBoxIndex) that keeps
+// the staged order through any later compact save: a box keeps its stored position while those
+// rise in staged order, the others (added, pasted, saved without one) get the next one. Boxes that
+// left layer 2 lose theirs. Once a view has such boxes, unchanged layer 2 records without native
+// fields (converted before boxes kept them) are written again with them, so they get a position
+// too. `block` holds the shapes of `items`, in that order. Returns the ids of unchanged objects
+// that change.
+std::set<uint64_t> placeBoxes(const std::vector<Item> &items, const std::vector<Record> &staged, room::Block &block)
+{
+    std::vector<size_t> order(items.size());
+    for (size_t k = 0; k < order.size(); ++k) order[k] = k;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return items[a].staged < items[b].staged; });
+    const bool positioned = std::any_of(block.shapes().begin(), block.shapes().end(), room::xschem::isLayer2Box);
+    std::set<uint64_t> changed;
+    uint64_t next = 0;
+    for (const size_t k : order) {
+        auto &shape = block.shapes()[k];
+        auto &props = shape.properties();
+        const auto stored = std::find_if(props.begin(), props.end(), [](const auto &p) { return p.name == room::xschem::kPropBoxIndex; });
+        const auto &r = staged[items[k].staged];
+        if (!room::xschem::isLayer2Box(shape)) {
+            if (positioned && r.kind == 'B' && r.layer == 2 && items[k].op == Op::Keep) changed.insert(items[k].id);
+            if (stored == props.end()) continue;
+            props.erase(stored);
+        } else if (stored != props.end() && numberField<uint64_t>(*stored) >= next) {
+            next = numberField<uint64_t>(*stored);
+            if (next == std::numeric_limits<uint64_t>::max())
+                throw std::runtime_error("No position left after " + stored->name + " = " + stored->value);
+            ++next;
+            continue;
+        } else {
+            put(props, room::xschem::kPropBoxIndex, std::to_string(next++));
+        }
+        if (items[k].op == Op::Keep) changed.insert(items[k].id);
+    }
+    return changed;
 }
 
 bool unchangedList(const std::vector<Item> &items, size_t originalCount)
@@ -1307,6 +1348,11 @@ Plan plan(rx_document &doc)
             block.instances().push_back(*converted(item).instance);
             block.instances().back().setId(item.id);
         }
+        // An unchanged box whose position or native fields change is written again.
+        if (const auto moved = placeBoxes(p.shapes, doc.staged, block); !moved.empty()) {
+            for (auto &item : p.shapes) if (moved.count(item.id)) item.op = Op::Update;
+            continue;
+        }
         block.nets() = nets;
         p.block = std::move(block);
         room::CellContent content = view;
@@ -1636,8 +1682,9 @@ int rx_read(rx_document *doc, rx_string requested, rx_record_callback callback, 
         auto records = room::xschem::collectRecords(cells[ci], view);
         std::set<uint64_t> delivered;
         for (const auto &r : records) {
-            if (r.kind == 'B' && !r.id && r.attributes.find("flags=graph") != std::string::npos)
-                throw std::runtime_error("Graph boxes are unsupported (they have no ROOM object id): " + describe(r));
+            if (r.kind == 'B' && !r.id && room::xschem::isGraphBox(r.layer, r.attributes))
+                throw std::runtime_error("This graph box has no ROOM object id (ROOM files converted before graphs were objects); "
+                                         "convert the .sch again: " + describe(r));
             if (hasObjectId(r.kind) ? (!r.id || !delivered.insert(r.id).second) : r.id != 0)
                 throw std::runtime_error(std::string("Exported record has no unique ROOM object id: ") + r.kind);
         }

@@ -19,7 +19,11 @@ reserved and refuse open.
 
 Unsupported at open: hierarchy, ROOM-local/embedded/generated symbols, instance arrays,
 magnification, non-pin ROOM rectangles, multi-point paths, path caps, repeated shapes,
-graph boxes and launchers synthesized from cell properties.
+launchers synthesized from cell properties, and graph boxes stored only as `section.graph`
+(files converted before graph boxes were objects; convert the `.sch` again). Graph boxes
+converted as objects open, edit and save like other boxes, in their source order
+(`editor.xschem.boxIndex`). Each save gives added and pasted layer 2 boxes the next position, so
+a later compact save by another ROOM tool keeps Xschem's order.
 
 ## Save
 

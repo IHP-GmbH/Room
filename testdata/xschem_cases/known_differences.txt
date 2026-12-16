@@ -26,11 +26,6 @@ expressions.sch lost: C {capa.sym} 100 0 0 0 {m=2;name=C1;value={cload};}
 expressions.sch lost: C {res.sym} 0 0 0 0 {m=1;name=R1;value='rload*2';}
 expressions.sch lost: C {res.sym} 200 0 0 0 {name=R[3:0];value=1k;}
 
-# Pins and lines on half grid units keep their place. The vertical text size goes through
-# the Qucs size mapping (x0.7, at least 0.25).
-half_grid_pins.sym added: T {@name} 15 -18.75 0 0 0.2 0.25 {}
-half_grid_pins.sym lost: T {@name} 15 -18.75 0 0 0.2 0.2 {}
-
 # ROOM's core.primitive and qucs.type properties are written to the file.
 header_sections.sch added: C {res.sym} 0 0 0 0 {core.primitive=analogLib/R.symbol.room;name=R1;qucs.type=R;value=1k;}
 header_sections.sch lost: C {res.sym} 0 0 0 0 {name=R1;value=1k;}
@@ -57,13 +52,9 @@ orientation.sch lost: C {ind.sym} 300 0 0 1 {name=L1;value=1n;}
 orientation.sch lost: C {res.sym} 0 0 1 0 {name=R1;value=1k;}
 orientation.sch lost: C {res.sym} 100 0 2 1 {name=R2;value=2k;}
 
-# Polygon fill, text layer and the vertical text size change.
+# Polygon fill is dropped.
 text_and_graphics.sch added: P 4 5 0 0 50 0 50 50 0 50 0 0 {}
-text_and_graphics.sch added: T {Bias network} 0 -100 0 0 0.4 0.28 {}
-text_and_graphics.sch added: T {Vth = 0.5 V, gain > 20 dB} 0 -150 0 0 0.25 0.25 {}
 text_and_graphics.sch lost: P 4 5 0 0 50 0 50 50 0 50 0 0 {fill=true;}
-text_and_graphics.sch lost: T {Bias network} 0 -100 0 0 0.4 0.4 {}
-text_and_graphics.sch lost: T {Vth = 0.5 V, gain > 20 dB} 0 -150 0 0 0.25 0.25 {layer=8;}
 
 # m, device and footprint are dropped; ROOM's core.primitive and qucs.type properties are
 # written to the file; labels gain param.0.
@@ -73,3 +64,9 @@ wires_and_labels.sch added: C {res.sym} 0 0 0 0 {core.primitive=analogLib/R.symb
 wires_and_labels.sch lost: C {lab_pin.sym} 0 -60 0 0 {lab=IN;name=p1;sig_type=std_logic;}
 wires_and_labels.sch lost: C {lab_pin.sym} 80 60 0 1 {lab=OUT;name=p2;sig_type=std_logic;}
 wires_and_labels.sch lost: C {res.sym} 0 0 0 0 {device=resistor;footprint=1206;m=1;name=R1;value=10k;}
+
+# Lines and wires come back in another order: the compact save regroups shapes and only
+# layer 2 box (and, when read with symbols, wire) positions are stored.
+half_grid_pins.sym order: L 4
+label_forms.sch order: N
+wires_and_labels.sch order: N

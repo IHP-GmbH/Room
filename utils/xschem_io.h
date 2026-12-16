@@ -12,9 +12,11 @@
 
 
 
+#include <charconv>
 #include <cstdint>
 #include <optional>
 #include <ostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -118,10 +120,34 @@ enum class GraphSyncDirection {
     DeriveMissing,    // Export/open: only create the missing representation
 };
 
-// Keep section.graph (Xschem) and section.Diagrams (Qucs) in sync for dual-tool cells.
+// Keep section.graph (Xschem) and section.Diagrams (Qucs) in sync for dual-tool cells. A view with
+// graph shapes keeps its graphs only there: the Xschem graph is then the last one in Xschem's order,
+// and section.graph is neither read nor written. In a view converted from Xschem without
+// section.graph, section.Diagrams is only a copy for builds that read no graph shapes: it follows
+// the last graph shape and goes with it.
 void syncDualToolGraphProperties(Block &block, CellContent &content,
                                  GraphSyncDirection direction = GraphSyncDirection::DeriveMissing);
 
+// Whether Xschem draws a box as a graph: layer 2 with "graph" in its flags (set_rect_flags).
+// `attributes` as in Record::attributes.
+bool isGraphBox(int layer, const std::string &attributes);
+// Whether a shape is a box of Xschem's layer 2 (graphs, images, frames) with native fields: the
+// boxes that keep their position (kPropBoxIndex).
+bool isLayer2Box(const Shape &shape);
+// Whether a shape is a graph box (a layer 2 box that isGraphBox accepts).
+bool isGraphShape(const Shape &shape);
+// A stored whole integer (a layer or a position), read as the native editor reads it: no spaces, no
+// sign on unsigned types. Throws "Invalid number in <name>: '<value>'".
+template <class T> T integerField(const std::string &name, const std::string &value)
+{
+    T result{};
+    const auto [end, status] = std::from_chars(value.data(), value.data() + value.size(), result);
+    if (status != std::errc() || end != value.data() + value.size()) {
+        throw std::runtime_error("Invalid number in " + name + ": '" + value + "'");
+    }
+    return result;
+}
+// A stored section.graph record: a layer 2 graph box (files converted before graphs were shapes).
 bool isValidGraphRecord(const std::string &record);
 void replaceSectionLines(std::vector<Property> &props, const std::string &name, const std::vector<std::string> &lines);
 void copyAllSectionLinesIfMissing(std::vector<Property> &dest, const std::vector<Property> &src,
