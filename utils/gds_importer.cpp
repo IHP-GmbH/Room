@@ -212,7 +212,9 @@ bool asAxisAlignedRect(const std::vector<Point> &points, Box &box)
         urx = std::max(urx, points[i].x);
         ury = std::max(ury, points[i].y);
     }
-    if (llx == urx || lly == ury) {
+    // Zero-width / zero-height boxes are valid (EM edge/port markers). Keep them
+    // as Rect rather than falling through to Polygon (Room #17).
+    if (llx > urx || lly > ury) {
         return false;
     }
     bool sawLowerLeft = false;

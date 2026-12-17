@@ -152,7 +152,8 @@ bool tryAxisAlignedRect(const std::vector<Point> &points,
         maxY = std::max(maxY, pt.y);
     }
 
-    if (minX >= maxX || minY >= maxY) {
+    // Allow zero width or height edge boxes; reject inverted extents only.
+    if (minX > maxX || minY > maxY) {
         return false;
     }
 
