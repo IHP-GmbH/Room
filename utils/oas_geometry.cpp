@@ -150,7 +150,9 @@ void OasImportContext::addRectangle(std::int64_t x, std::int64_t y, std::uint64_
                                     const std::vector<Point> *copies, std::int64_t colY, std::int64_t rowX)
 {
     syncCurrentCell();
-    if (m_currentBlock == nullptr || w == 0 || h == 0) {
+    // Keep zero-width / zero-height rectangles. OASIS and KLayout allow them; EM
+    // port markers (e.g. SG13G2 layers 201+) are drawn as edge boxes (Room #17).
+    if (m_currentBlock == nullptr) {
         return;
     }
     const std::uint16_t layerNum = static_cast<std::uint16_t>(m_modalLayer);

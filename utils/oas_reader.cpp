@@ -861,7 +861,8 @@ static bool polygonIsBox(const std::vector<Point> &points, std::int64_t &llx, st
         urx = std::max(urx, pt.x);
         ury = std::max(ury, pt.y);
     }
-    if (urx <= llx || ury <= lly) {
+    // Allow zero width or height (edge markers); reject inverted boxes only.
+    if (urx < llx || ury < lly) {
         return false;
     }
     for (const Point &pt : points) {
