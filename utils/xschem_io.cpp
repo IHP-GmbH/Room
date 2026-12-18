@@ -2027,6 +2027,19 @@ void writePinRecord(std::ostream &out, const Shape::RectData &rect, const std::v
         if (devicePin && prop.name == "lab") {
             continue;
         }
+        // Lookalike / Qucs-era ROOM symbols stored direction=inout; Xschem wants dir=.
+        // Door #34: rewrite so netlist pin checks see the pins.
+        if (devicePin && prop.name == "direction") {
+            const std::string &v = prop.value;
+            if (v == "inout" || v == "in" || v == "out" || v == "input" || v == "output") {
+                if (findProperty(props, "dir") == nullptr) {
+                    const std::string mapped =
+                        (v == "input") ? "in" : (v == "output") ? "out" : v;
+                    pinProps.push_back(Property("dir", mapped));
+                }
+                continue;
+            }
+        }
         pinProps.push_back(prop);
     }
     // Snap the pin center to the integer editor-unit grid (xschem touch() is exact FP on

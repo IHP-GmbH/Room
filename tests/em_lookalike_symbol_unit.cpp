@@ -2,6 +2,7 @@
 #include "em_lookalike_symbol.h"
 #include "enums.h"
 #include "room_paths.h"
+#include "xschem_exporter.h"
 
 #include <iostream>
 #include <string>
@@ -94,14 +95,26 @@ int main(int argc, char *argv[])
         if (shape.type() != room::Shape::Type::Rect && shape.type() != room::Shape::Type::Polygon)
             continue;
         bool isPin = false;
+        bool hasDir = false;
+        bool hasDirection = false;
         for (const room::Property &p : shape.properties()) {
             if (p.name == "pinnumber") {
                 isPin = true;
-                break;
+            }
+            if (p.name == "dir" && p.value == "inout") {
+                hasDir = true;
+            }
+            if (p.name == "direction") {
+                hasDirection = true;
             }
         }
-        if (isPin)
+        if (isPin) {
             ++pinCount;
+            if (!hasDir || hasDirection) {
+                std::cerr << "lookalike pin must use dir=inout (Door #34)\n";
+                return 12;
+            }
+        }
         else
             ++drawingCount;
     }
@@ -126,6 +139,16 @@ int main(int argc, char *argv[])
     if (!hasLookalike) {
         std::cerr << "em.lookalike property missing\n";
         return 11;
+    }
+
+    const std::string exported = room::XschemExporter().exportCellToString(loaded, "lookalike_dut");
+    if (exported.find("dir=inout") == std::string::npos) {
+        std::cerr << "exported .sym missing dir=inout\n" << exported << '\n';
+        return 13;
+    }
+    if (exported.find("direction=inout") != std::string::npos) {
+        std::cerr << "exported .sym still has direction=inout (Door #34)\n";
+        return 14;
     }
 
     std::cout << "em_lookalike_symbol_unit OK\n";

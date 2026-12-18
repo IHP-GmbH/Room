@@ -360,7 +360,8 @@ std::string writeLookalikeSymbolRoom(const EmLookalikeInput &in)
             // parent and disconnects Pac/DUT wires (pins stay on isolated P1/P2 nets).
             shape.properties().push_back({"name", port.name});
             shape.properties().push_back({"pinnumber", std::to_string(port.index)});
-            shape.properties().push_back({"direction", "inout"});
+            // Xschem pin check requires dir= (not Qucs-style direction=). Door #34.
+            shape.properties().push_back({"dir", "inout"});
             shape.properties().push_back({"pinWidth", "5"});
             content.block().shapes().push_back(std::move(shape));
 
