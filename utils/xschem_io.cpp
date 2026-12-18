@@ -1491,6 +1491,12 @@ void normalizeAnalogLibController(Instance &inst)
             addProperty(inst.properties(), "qucs.type", "SpicePar");
         } else if (*controllerRef == "analogLib/SpGlobPar.symbol.room") {
             addProperty(inst.properties(), "qucs.type", "SpGlobPar");
+        } else if (*controllerRef == "analogLib/GND.symbol.room") {
+            addProperty(inst.properties(), "qucs.type", "GND");
+        } else if (*controllerRef == "analogLib/Pac.symbol.room") {
+            addProperty(inst.properties(), "qucs.type", "Pac");
+        } else if (*controllerRef == "analogLib/Port.symbol.room") {
+            addProperty(inst.properties(), "qucs.type", "Port");
         } else {
             addProperty(inst.properties(), "qucs.type", "launcher");
         }
@@ -3504,7 +3510,9 @@ void writeRecords(std::ostream &out, std::vector<std::uint64_t> &ids, const Cell
     // Views read with Xschem's symbols are Xschem's (also file_version 1.0 ones without a v record);
     // they and native records are written as stored.
     const bool readWithSymbols = findProperty(working.properties(), kPropXschemSymbols) != nullptr;
-    const bool fromXschem = (native && format == "xschem") || readWithSymbols;
+    // Compact .schematic.room keeps format "xschem" after native attributes are gone.
+    // One GND or qucs.type must not send that sheet through the Qucs exporter (Room #24).
+    const bool fromXschem = format == "xschem" || readWithSymbols;
     const bool asStored = native || readWithSymbols;
     const bool fromQucs = format == "qucs" || format == "qucs_s" || (!fromXschem && blockLooksQucsNative(working.block()));
     if (fromQucs) {
