@@ -298,6 +298,7 @@ Instance parseComponentLine(const std::string &line, std::vector<std::string> &w
     addProperty(inst.properties(), "textY", std::to_string(textY));
     addProperty(inst.properties(), "mirror", std::to_string(mirror));
     addProperty(inst.properties(), "rotate", std::to_string(rotateField));
+    addProperty(inst.properties(), "qucs.type", type);
 
     for (std::size_t i = 9; i + 1 < tokens.size(); i += 2) {
         addProperty(inst.properties(), "param." + std::to_string((i - 9) / 2), unquote(tokens[i]));

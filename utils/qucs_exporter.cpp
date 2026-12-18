@@ -181,9 +181,25 @@ int orientToQucsMirror(Orient orient)
     return mirror;
 }
 
+// Qucs schematic lines are single-line; keep embedded newlines as the two-character
+// escape `\n` so .CUSTOMSIM / INCLSCR scripts survive Qucs→ROOM→Qucs.
+std::string escapeQucsQuoted(const std::string &value)
+{
+    std::string out;
+    out.reserve(value.size());
+    for (char ch : value) {
+        if (ch == '\n') {
+            out += "\\n";
+        } else if (ch != '\r') {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
 std::string quote(const std::string &value)
 {
-    return '"' + sanitizeSingleLineProperty(value) + '"';
+    return '"' + escapeQucsQuoted(value) + '"';
 }
 
 std::string xschemCellStem(const std::string &cellName)
@@ -241,7 +257,8 @@ std::string qucsComponentType(const std::string &cellName)
         return type;
     }
     if (type == "INCLSCR" || type == "SpiceLib" || type == ".TR" || type == "TR" || type == ".DC" || type == ".SW" ||
-        type == ".AC" || type == ".SP" || type == ".HB" || type == "Pac" || type == "NutmegEq") {
+        type == ".AC" || type == ".SP" || type == ".HB" || type == "Pac" || type == "NutmegEq" || type == "SpicePar"
+        || type == "SpGlobPar" || type == "SpiceCSPar") {
         return type == "TR" ? ".TR" : type;
     }
     if (type == "vsource") {
@@ -301,8 +318,8 @@ std::string qucsComponentTypeForInstance(const Instance &inst)
 
 bool isNativeQucsComponentType(const std::string &type)
 {
-    // Pac/NutmegEq live as analogLib *.symbol.room for Xschem, but must stay built-in
-    // Qucs components on export — otherwise they become <Lib analogLib Pac> and SP breaks.
+    // Pac/NutmegEq/SpicePar live as analogLib *.symbol.room for Xschem, but must stay
+    // built-in Qucs components on export — otherwise they become <Lib> or <Sub>.
     return type == "Port" || type == "GND" || type == "R" || type == "C" || type == "L" || type == "INDQ"
         || type == "Vdc" || type == "Vac" || type == "Vpulse" || type == "Vexp" || type == "Vrect"
         || type == "Vfile" || type == "Vpwl" || type == "Varith" || type == "Idc" || type == "Iac"
@@ -310,7 +327,23 @@ bool isNativeQucsComponentType(const std::string &type)
         || type == "Iarith" || type == "IProbe" || type == "VProbe" || type == "INCLSCR" || type == "SpiceLib"
         || type == ".TR" || type == "TR" || type == ".DC" || type == ".SW" || type == ".AC" || type == ".SP"
         || type == ".HB" || type == "vdd" || type == "vss" || type == "Sub"
-        || type == "Pac" || type == "NutmegEq";
+        || type == "Pac" || type == "NutmegEq" || type == "Eqn"
+        || type == "SpicePar" || type == "SpGlobPar" || type == "SpiceCSPar" || type == "SpiceOptions"
+        || type == "SpiceIC" || type == "SpiceNodeset" || type == "SpiceFunc" || type == "SpiceInclude"
+        || type == "SpiceModel" || type == ".CUSTOMSIM" || type == ".XYCESCR" || type == ".NOISE"
+        || type == ".DISTO" || type == ".FOURIER" || type == ".PZ" || type == ".SENS" || type == ".MC"
+        || type == "S4Q_V" || type == "S4Q_I" || type == "S4Q_S" || type == "S4Q_W";
+}
+
+bool keepImportedQucsComponentType(const Instance &inst, const std::string &sourceFormat)
+{
+    if (sourceFormat == "qucs" || sourceFormat == "qucs_s") {
+        return true;
+    }
+    if (const std::string *qt = findProperty(inst.properties(), "qucs.type"); qt && !qt->empty()) {
+        return true;
+    }
+    return false;
 }
 
 // Collect param.N values already stored on the instance.
@@ -666,7 +699,7 @@ std::optional<std::string> maybeFormatPrimitiveLine(const Instance &inst, double
 }
 
 std::string formatComponentLine(const Instance &inst, double dbuPerEditorUnit, const PrimitiveResolver *resolver,
-                                const std::string &qucsLibrary)
+                                const std::string &qucsLibrary, const std::string &sourceFormat)
 {
     if (resolver != nullptr) {
         if (const std::optional<std::string> primitive = maybeFormatPrimitiveLine(inst, dbuPerEditorUnit, *resolver, qucsLibrary)) {
@@ -762,11 +795,12 @@ std::string formatComponentLine(const Instance &inst, double dbuPerEditorUnit, c
     }
 
     // Qucs Schematic::loadComponents aborts on unknown Module-Names when QucsMain is null
-    // (ROOM bridge). Map Xschem code_shown → INCLSCR; opaque PDK masters → Sub.
+    // (ROOM bridge). Map Xschem code_shown → INCLSCR. Qucs-origin / qucs.type instances keep
+    // their original type (SpicePar, cmomi, S4Q_V, sg13g2_*, …). Other opaque masters → Sub.
     if (type == "code_shown") {
         type = "INCLSCR";
-    } else if (!isNativeQucsComponentType(type) && type != "Lib" && type != "SpiceCode"
-               && type != "ammeter") {
+    } else if (!keepImportedQucsComponentType(inst, sourceFormat) && !isNativeQucsComponentType(type)
+               && type != "Lib" && type != "SpiceCode" && type != "ammeter") {
         type = "Sub";
     }
 
@@ -1406,6 +1440,8 @@ void QucsExporter::exportCell(const Database &db, const std::string &cellName, s
     for (const char *sectionName : {"Symbol", "Components", "Wires", "Diagrams", "Paintings"}) {
         if (std::string(sectionName) == "Components") {
             std::vector<std::string> lines;
+            const std::string sourceFormat =
+                exportContent.sourceInfo().format().empty() ? "xschem" : exportContent.sourceInfo().format();
             for (const Instance &inst : exportContent.block().instances()) {
                 if (isQucsSchematicDecoration(inst.cellName())) {
                     continue;
@@ -1413,7 +1449,7 @@ void QucsExporter::exportCell(const Database &db, const std::string &cellName, s
                 if (isLauncherInstance(inst)) {
                     continue;
                 }
-                lines.push_back(formatComponentLine(inst, dbuPerEditorUnit, &resolver, effectiveQucsLib));
+                lines.push_back(formatComponentLine(inst, dbuPerEditorUnit, &resolver, effectiveQucsLib, sourceFormat));
             }
             writeSection(out, "Components", lines);
             continue;
@@ -1558,8 +1594,7 @@ std::string QucsExporter::exportInstanceAsLine(const Instance &inst, double dbuP
     if (effectiveQucsLib.empty()) {
         effectiveQucsLib = "IHP_PDK_nonlinear_components";
     }
-    (void)sourceFormat;
-    return formatComponentLine(inst, dbuPerEditorUnit, &resolver, effectiveQucsLib);
+    return formatComponentLine(inst, dbuPerEditorUnit, &resolver, effectiveQucsLib, sourceFormat);
 }
 
 namespace {
@@ -1603,8 +1638,10 @@ std::vector<std::string> QucsExporter::exportBlockWiresAsLines(const Block &bloc
         if (netlistLibPins) {
             continue;
         }
-        if (sourceFormat == "qucs") {
-            appendQucsToXschemPinRetargets(inst, dbuPerEditorUnit, pinRetargets);
+        if (sourceFormat == "qucs" || sourceFormat == "qucs_s") {
+            // Qucs→ROOM keeps wires on Qucs LibComp pin offsets. Writing back for Qucs
+            // must not move them to Xschem artwork (Room #23: FET/isolbox disconnect).
+            continue;
         } else if (!corePrimitiveLibsConfigured()) {
             // No ROOM primitive symbols in Qucs → LibComp uses legacy .lib pin artwork.
             appendXschemToQucsPinRetargets(inst, dbuPerEditorUnit, pinRetargets);

@@ -134,6 +134,18 @@ if(ROOM_BUILD_TESTS)
         TIMEOUT 60
     )
 
+    add_executable(qucs_pdk_roundtrip tests/qucs_pdk_roundtrip.cpp)
+    target_link_libraries(qucs_pdk_roundtrip PRIVATE room_utils)
+    add_test(
+        NAME qucs_pdk_roundtrip
+        COMMAND qucs_pdk_roundtrip "${_ctest_out}/qucs_issue23"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(qucs_pdk_roundtrip PROPERTIES
+        LABELS "room;qucs;issue-23"
+        TIMEOUT 60
+    )
+
     add_test(
         NAME gds_properties_roundtrip
         COMMAND gds_properties_roundtrip

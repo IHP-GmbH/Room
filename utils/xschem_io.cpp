@@ -278,6 +278,8 @@ std::string mapQucsSymbol(const std::string &qucsType)
         // EM / S-parameter TB (Qucs Pac + SP + equations → ngspice)
         {"Pac", "analogLib/Pac.sym"},
         {"NutmegEq", "devices/code_shown.sym"},
+        {"SpicePar", "analogLib/SpicePar.sym"},
+        {"SpGlobPar", "analogLib/SpGlobPar.sym"},
     };
     const auto it = kMap.find(qucsType);
     if (it != kMap.end()) {
@@ -730,6 +732,14 @@ Instance instanceForQucsExport(const Instance &src)
                 addProperty(inst.properties(), "value", "1.2");
             }
         }
+    } else if (symbol == "SpicePar.sym" || symbol == "analogLib/SpicePar.sym"
+               || symbol == "SpGlobPar.sym" || symbol == "analogLib/SpGlobPar.sym") {
+        if (const std::string *value = findProperty(src.properties(), "value")) {
+            addProperty(inst.properties(), "value", *value);
+        } else if (const std::string *code = findProperty(src.properties(), "param.0")) {
+            addProperty(inst.properties(), "value", *code);
+        }
+        addProperty(inst.properties(), "only_toplevel", "true");
     } else if (symbol == "INCLSCR.sym" || symbol == "analogLib/INCLSCR.sym") {
         if (const std::string *value = findProperty(src.properties(), "value")) {
             addProperty(inst.properties(), "value", *value);
@@ -1431,6 +1441,12 @@ std::optional<std::string> analogLibControllerRef(const Instance &inst)
     if (logical == "Port") {
         return "analogLib/Port.symbol.room";
     }
+    if (logical == "SpicePar") {
+        return "analogLib/SpicePar.symbol.room";
+    }
+    if (logical == "SpGlobPar") {
+        return "analogLib/SpGlobPar.symbol.room";
+    }
     return std::nullopt;
 }
 
@@ -1448,7 +1464,8 @@ bool isAnalogLibControllerSymbol(const std::string &cellName)
 {
     const std::string stem = cellStem(cellName);
     return stem == "INCLSCR" || stem == "TR" || stem == ".TR" || stem == "launcher"
-        || stem == "Pac" || stem == "GND" || stem == "gnd" || stem == "Port";
+        || stem == "Pac" || stem == "GND" || stem == "gnd" || stem == "Port"
+        || stem == "SpicePar" || stem == "SpGlobPar";
 }
 
 void normalizeAnalogLibController(Instance &inst)
@@ -1470,6 +1487,10 @@ void normalizeAnalogLibController(Instance &inst)
             addProperty(inst.properties(), "qucs.type", "INCLSCR");
         } else if (*controllerRef == "analogLib/TR.symbol.room") {
             addProperty(inst.properties(), "qucs.type", ".TR");
+        } else if (*controllerRef == "analogLib/SpicePar.symbol.room") {
+            addProperty(inst.properties(), "qucs.type", "SpicePar");
+        } else if (*controllerRef == "analogLib/SpGlobPar.symbol.room") {
+            addProperty(inst.properties(), "qucs.type", "SpGlobPar");
         } else {
             addProperty(inst.properties(), "qucs.type", "launcher");
         }
@@ -2728,7 +2749,7 @@ bool instanceLooksQucsNative(const Instance &inst)
     }
     const std::string stem = cellStem(inst.cellName());
     return stem == "INCLSCR" || stem == ".TR" || stem == "TR" || stem == "GND" || stem == "Vdc" || stem == "Vpulse"
-        || stem == "Port" || stem == "Lib" || stem == "Sub";
+        || stem == "Port" || stem == "Lib" || stem == "Sub" || stem == "SpicePar" || stem == "SpGlobPar";
 }
 
 bool blockLooksQucsNative(const Block &block)
@@ -2748,7 +2769,7 @@ void annotateInstanceForStorage(Instance &inst)
     const std::string stem = cellStem(inst.cellName());
     if (!findProperty(inst.properties(), "qucs.type")) {
         if (stem == "INCLSCR" || stem == ".TR" || stem == "TR" || stem == "GND" || stem == "Vdc" || stem == "Vpulse"
-            || stem == "Port" || stem == "Lib" || stem == "launcher") {
+            || stem == "Port" || stem == "Lib" || stem == "launcher" || stem == "SpicePar" || stem == "SpGlobPar") {
             addProperty(inst.properties(), "qucs.type", stem == "TR" ? ".TR" : stem);
         }
     }

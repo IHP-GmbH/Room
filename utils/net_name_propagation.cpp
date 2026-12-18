@@ -633,7 +633,7 @@ bool isCanonicalAnalogPrimitive(const std::string &type)
         || type == "Vpulse" || type == "Vexp" || type == "Vrect" || type == "Vfile" || type == "Vpwl" || type == "Varith"
         || type == "Idc" || type == "Iac" || type == "Ipulse" || type == "Iexp" || type == "Irect" || type == "Ifile"
         || type == "Ipwl" || type == "Iarith" || type == "INCLSCR" || type == "SpiceLib" || type == ".TR"
-        || type == "Port" || type == "Pac";
+        || type == "Port" || type == "Pac" || type == "SpicePar" || type == "SpGlobPar";
 }
 
 } // namespace
@@ -676,6 +676,10 @@ void canonicalizeBlockPrimitives(Block &block, const PrimitiveResolver *resolver
             ref = "analogLib/GND.symbol.room";
         } else if (canonical == "Pac") {
             ref = "analogLib/Pac.symbol.room";
+        } else if (canonical == "SpicePar") {
+            ref = "analogLib/SpicePar.symbol.room";
+        } else if (canonical == "SpGlobPar") {
+            ref = "analogLib/SpGlobPar.symbol.room";
         }
 
         ResolvedPrimitive resolved = resolver->resolveReference(ref);
