@@ -8,6 +8,7 @@
 #include "cell.h"
 #include "gds_property_codec.h"
 #include "layer_utils.h"
+#include "text_geom.h"
 
 #include <cstdio>
 #include <cstring>
@@ -33,6 +34,7 @@ constexpr std::uint16_t GDS_AREF     = 0x0B00;
 constexpr std::uint16_t GDS_TEXT     = 0x0C00;
 constexpr std::uint16_t GDS_COLROW   = 0x1302;
 constexpr std::uint16_t GDS_TEXTTYPE = 0x1602;
+constexpr std::uint16_t GDS_PRESENTATION = 0x1701;
 constexpr std::uint16_t GDS_LAYER    = 0x0D02;
 constexpr std::uint16_t GDS_DATATYPE = 0x0E02;
 constexpr std::uint16_t GDS_WIDTH    = 0x0F03;
@@ -329,6 +331,8 @@ std::vector<Point> closedRing(const std::vector<Point> &points)
     return ring;
 }
 
+void writeStransMagAngle(FILE *f, const Transform &t);
+
 void writeShape(FILE *f, const std::vector<LayerSpec> &layers, const Shape &shape)
 {
     switch (shape.type()) {
@@ -397,9 +401,17 @@ void writeShape(FILE *f, const std::vector<LayerSpec> &layers, const Shape &shap
             writeEmptyRec(f, GDS_TEXT);
             writeInt16(f, GDS_LAYER, static_cast<std::int16_t>(layer));
             writeInt16(f, GDS_TEXTTYPE, static_cast<std::int16_t>(textType));
+            const std::uint16_t presentation = gdsTextPresentation(*text);
+            if (presentation != 0) {
+                writeInt16(f, GDS_PRESENTATION, static_cast<std::int16_t>(presentation));
+            }
             if (text->height > 0) {
                 writeInt32(f, GDS_WIDTH, static_cast<std::int32_t>(text->height));
             }
+            Transform textXf;
+            textXf.orient = text->orient;
+            textXf.mag = text->mag;
+            writeStransMagAngle(f, textXf);
             writeXY(f, {text->position});
             writeString(f, GDS_STRING, text->text);
             writeGdsProperties(f, shape.properties());

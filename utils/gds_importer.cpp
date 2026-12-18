@@ -8,6 +8,7 @@
 #include "cell.h"
 #include "gds_property_codec.h"
 #include "layer_utils.h"
+#include "text_geom.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,7 @@ constexpr std::uint16_t GDS_SREF     = 0x0A00;
 constexpr std::uint16_t GDS_AREF     = 0x0B00;
 constexpr std::uint16_t GDS_TEXT     = 0x0C00;
 constexpr std::uint16_t GDS_TEXTTYPE = 0x1602;
+constexpr std::uint16_t GDS_PRESENTATION = 0x1701;
 constexpr std::uint16_t GDS_LAYER    = 0x0D02;
 constexpr std::uint16_t GDS_DATATYPE = 0x0E02;
 constexpr std::uint16_t GDS_WIDTH    = 0x0F03;
@@ -269,6 +271,7 @@ struct ElementDraft {
     std::uint16_t strans = 0;
     double mag = 1.0;
     double angle = 0.0;
+    std::uint16_t presentation = 0;
     std::vector<Property> properties;
 };
 
@@ -434,6 +437,9 @@ public:
                 if (!draft.points.empty()) {
                     text.position = draft.points.front();
                 }
+                text.orient = orientFromStransAndAngle(draft.strans, draft.angle);
+                text.mag = draft.mag == 0.0 ? 1.0 : draft.mag;
+                applyGdsTextPresentation(text, draft.presentation);
                 Shape shape(text);
                 applyProperties(shape.properties(), draft.properties);
                 block.shapes().push_back(std::move(shape));
@@ -544,6 +550,11 @@ public:
             case GDS_BOXTYPE:
                 if (payloadLen >= 2) {
                     draft.dataType = be16(payload);
+                }
+                break;
+            case GDS_PRESENTATION:
+                if (payloadLen >= 2) {
+                    draft.presentation = be16(payload);
                 }
                 break;
             case GDS_WIDTH:

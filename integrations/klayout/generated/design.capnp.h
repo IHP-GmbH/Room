@@ -106,7 +106,7 @@ struct TextGeom {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(f8585224539c1e1a, 1, 2)
+    CAPNP_DECLARE_STRUCT_HEADER(f8585224539c1e1a, 3, 2)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -525,6 +525,16 @@ public:
 
   inline  ::uint32_t getHeight() const;
 
+  inline  ::room::schema::Orient getOrient() const;
+
+  inline double getMag() const;
+
+  inline  ::int8_t getHalign() const;
+
+  inline  ::int8_t getValign() const;
+
+  inline  ::int8_t getFont() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -572,6 +582,21 @@ public:
 
   inline  ::uint32_t getHeight();
   inline void setHeight( ::uint32_t value);
+
+  inline  ::room::schema::Orient getOrient();
+  inline void setOrient( ::room::schema::Orient value);
+
+  inline double getMag();
+  inline void setMag(double value);
+
+  inline  ::int8_t getHalign();
+  inline void setHalign( ::int8_t value);
+
+  inline  ::int8_t getValign();
+  inline void setValign( ::int8_t value);
+
+  inline  ::int8_t getFont();
+  inline void setFont( ::int8_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -1668,6 +1693,76 @@ inline  ::uint32_t TextGeom::Builder::getHeight() {
 inline void TextGeom::Builder::setHeight( ::uint32_t value) {
   _builder.setDataField< ::uint32_t>(
       ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::room::schema::Orient TextGeom::Reader::getOrient() const {
+  return _reader.getDataField< ::room::schema::Orient>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline  ::room::schema::Orient TextGeom::Builder::getOrient() {
+  return _builder.getDataField< ::room::schema::Orient>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void TextGeom::Builder::setOrient( ::room::schema::Orient value) {
+  _builder.setDataField< ::room::schema::Orient>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline double TextGeom::Reader::getMag() const {
+  return _reader.getDataField<double>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, 4607182418800017408ull);
+}
+
+inline double TextGeom::Builder::getMag() {
+  return _builder.getDataField<double>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, 4607182418800017408ull);
+}
+inline void TextGeom::Builder::setMag(double value) {
+  _builder.setDataField<double>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value, 4607182418800017408ull);
+}
+
+inline  ::int8_t TextGeom::Reader::getHalign() const {
+  return _reader.getDataField< ::int8_t>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS, -1);
+}
+
+inline  ::int8_t TextGeom::Builder::getHalign() {
+  return _builder.getDataField< ::int8_t>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS, -1);
+}
+inline void TextGeom::Builder::setHalign( ::int8_t value) {
+  _builder.setDataField< ::int8_t>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS, value, -1);
+}
+
+inline  ::int8_t TextGeom::Reader::getValign() const {
+  return _reader.getDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, -1);
+}
+
+inline  ::int8_t TextGeom::Builder::getValign() {
+  return _builder.getDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, -1);
+}
+inline void TextGeom::Builder::setValign( ::int8_t value) {
+  _builder.setDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value, -1);
+}
+
+inline  ::int8_t TextGeom::Reader::getFont() const {
+  return _reader.getDataField< ::int8_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, -1);
+}
+
+inline  ::int8_t TextGeom::Builder::getFont() {
+  return _builder.getDataField< ::int8_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, -1);
+}
+inline void TextGeom::Builder::setFont( ::int8_t value) {
+  _builder.setDataField< ::int8_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, value, -1);
 }
 
 inline double ArcGeom::Reader::getCenterX() const {

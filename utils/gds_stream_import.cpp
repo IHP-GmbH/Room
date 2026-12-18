@@ -2,6 +2,7 @@
 
 #include "enums.h"
 #include "room_file_io.h"
+#include "text_geom.h"
 #include "safe_save.h"
 #include "varint_codec.h"
 
@@ -42,6 +43,7 @@ constexpr std::uint16_t GDS_ENDEL = 0x1100;
 constexpr std::uint16_t GDS_SNAME = 0x1206;
 constexpr std::uint16_t GDS_COLROW = 0x1302;
 constexpr std::uint16_t GDS_TEXTTYPE = 0x1602;
+constexpr std::uint16_t GDS_PRESENTATION = 0x1701;
 constexpr std::uint16_t GDS_STRING = 0x1906;
 constexpr std::uint16_t GDS_STRANS = 0x1A01;
 constexpr std::uint16_t GDS_MAG = 0x1B05;
@@ -146,6 +148,7 @@ struct Elem {
     double mag = 1.0;
     double angle = 0.0;
     bool hasAngle = false;
+    std::uint16_t presentation = 0;
     std::uint16_t columns = 1;
     std::uint16_t rows = 1;
 };
@@ -166,6 +169,11 @@ struct LayerAcc {
     std::vector<std::int64_t> textY;
     std::vector<std::uint32_t> textHeights;
     std::vector<std::string> texts;
+    std::vector<std::uint8_t> textOrients;
+    std::vector<double> textMags;
+    std::vector<std::int8_t> textHAlign;
+    std::vector<std::int8_t> textVAlign;
+    std::vector<std::int8_t> textFonts;
 };
 
 struct InstAcc {
@@ -361,6 +369,20 @@ void commitElem(LibAcc &lib, CellAcc &cell, Elem &elem)
         layer.textY.push_back(y);
         layer.textHeights.push_back(elem.width);
         layer.texts.push_back(std::move(elem.text));
+        double degrees = elem.angle;
+        if (!elem.hasAngle && degrees == 0.0) {
+            const int packed = elem.strans & 0x0003;
+            if (packed != 0) {
+                degrees = packed * 90.0;
+            }
+        }
+        layer.textOrients.push_back(orientByte(orientFromAngle(degrees, (elem.strans & 0x8000) != 0)));
+        layer.textMags.push_back(elem.mag == 0.0 ? 1.0 : elem.mag);
+        Shape::TextData style;
+        applyGdsTextPresentation(style, elem.presentation);
+        layer.textHAlign.push_back(style.halign);
+        layer.textVAlign.push_back(style.valign);
+        layer.textFonts.push_back(style.font);
         expandBBox(cell, x, y);
         ++lib.stats.texts;
         ++cell.elements;
@@ -1074,7 +1096,24 @@ void writeLayer(schema::CompactLayerShapes::Builder builder, LayerAcc &layer, st
         textH.set(i, i < layer.textHeights.size() ? layer.textHeights[i] : 0);
         texts.set(i, layer.texts[i]);
     }
+    auto textOrients = builder.initTextOrients(layer.textOrients.size());
+    auto textMags = builder.initTextMags(layer.textMags.size());
+    auto textHAlign = builder.initTextHAlign(layer.textHAlign.size());
+    auto textVAlign = builder.initTextVAlign(layer.textVAlign.size());
+    auto textFonts = builder.initTextFonts(layer.textFonts.size());
+    for (std::size_t i = 0; i < layer.texts.size(); ++i) {
+        textOrients.set(i, i < layer.textOrients.size() ? layer.textOrients[i] : 0);
+        textMags.set(i, i < layer.textMags.size() ? layer.textMags[i] : 1.0);
+        textHAlign.set(i, i < layer.textHAlign.size() ? layer.textHAlign[i] : static_cast<std::int8_t>(-1));
+        textVAlign.set(i, i < layer.textVAlign.size() ? layer.textVAlign[i] : static_cast<std::int8_t>(-1));
+        textFonts.set(i, i < layer.textFonts.size() ? layer.textFonts[i] : static_cast<std::int8_t>(-1));
+    }
     layer.texts.clear();
+    layer.textOrients.clear();
+    layer.textMags.clear();
+    layer.textHAlign.clear();
+    layer.textVAlign.clear();
+    layer.textFonts.clear();
 }
 
 void writeRoom(const std::string &roomPath, const std::string &libName, LibAcc &lib)
@@ -1319,6 +1358,11 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
         case GDS_BOXTYPE:
             if (payloadLen >= 2) {
                 elem.dataType = be16(payload);
+            }
+            break;
+        case GDS_PRESENTATION:
+            if (payloadLen >= 2) {
+                elem.presentation = be16(payload);
             }
             break;
         case GDS_PATHTYPE:

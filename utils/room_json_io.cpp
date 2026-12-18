@@ -742,6 +742,26 @@ void writeBlock(JsonWriter &w, const Block &block)
             w.valueString(t->text);
             w.key("position");
             writePoint(w, t->position);
+            if (t->orient != Orient::R0) {
+                w.key("orient");
+                w.valueString(orientToString(t->orient));
+            }
+            if (t->mag != 1.0) {
+                w.key("mag");
+                w.valueNumber(t->mag);
+            }
+            if (t->halign != -1) {
+                w.key("halign");
+                w.valueInt(t->halign);
+            }
+            if (t->valign != -1) {
+                w.key("valign");
+                w.valueInt(t->valign);
+            }
+            if (t->font != -1) {
+                w.key("font");
+                w.valueInt(t->font);
+            }
             break;
         }
         case Shape::Type::Arc: {
@@ -951,6 +971,21 @@ void readBlock(const JsonValue &blockObj, Block &block)
                     d.text = sh.get("text") ? sh.get("text")->asString() : std::string();
                     if (const JsonValue *pos = sh.get("position")) {
                         d.position = readPoint(*pos);
+                    }
+                    if (sh.get("orient")) {
+                        d.orient = orientFromString(sh.get("orient")->asString());
+                    }
+                    if (sh.get("mag")) {
+                        d.mag = sh.get("mag")->asNumber();
+                    }
+                    if (sh.get("halign")) {
+                        d.halign = static_cast<std::int8_t>(sh.get("halign")->asInt());
+                    }
+                    if (sh.get("valign")) {
+                        d.valign = static_cast<std::int8_t>(sh.get("valign")->asInt());
+                    }
+                    if (sh.get("font")) {
+                        d.font = static_cast<std::int8_t>(sh.get("font")->asInt());
                     }
                     Shape shape(d);
                     shape.properties() = readProperties(sh.get("properties"));

@@ -101,7 +101,7 @@ struct CompactLayerShapes {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(c0854c926e42f5d8, 1, 23)
+    CAPNP_DECLARE_STRUCT_HEADER(c0854c926e42f5d8, 1, 28)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -775,6 +775,21 @@ public:
   inline bool hasShapeIdsPacked() const;
   inline  ::capnp::Data::Reader getShapeIdsPacked() const;
 
+  inline bool hasTextOrients() const;
+  inline  ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Reader getTextOrients() const;
+
+  inline bool hasTextMags() const;
+  inline  ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Reader getTextMags() const;
+
+  inline bool hasTextHAlign() const;
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader getTextHAlign() const;
+
+  inline bool hasTextVAlign() const;
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader getTextVAlign() const;
+
+  inline bool hasTextFonts() const;
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader getTextFonts() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -980,6 +995,46 @@ public:
   inline  ::capnp::Data::Builder initShapeIdsPacked(unsigned int size);
   inline void adoptShapeIdsPacked(::capnp::Orphan< ::capnp::Data>&& value);
   inline ::capnp::Orphan< ::capnp::Data> disownShapeIdsPacked();
+
+  inline bool hasTextOrients();
+  inline  ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Builder getTextOrients();
+  inline void setTextOrients( ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Reader value);
+  inline void setTextOrients(::kj::ArrayPtr<const  ::uint8_t> value);
+  inline  ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Builder initTextOrients(unsigned int size);
+  inline void adoptTextOrients(::capnp::Orphan< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>&& value);
+  inline ::capnp::Orphan< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>> disownTextOrients();
+
+  inline bool hasTextMags();
+  inline  ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Builder getTextMags();
+  inline void setTextMags( ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Reader value);
+  inline void setTextMags(::kj::ArrayPtr<const double> value);
+  inline  ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Builder initTextMags(unsigned int size);
+  inline void adoptTextMags(::capnp::Orphan< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>&& value);
+  inline ::capnp::Orphan< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>> disownTextMags();
+
+  inline bool hasTextHAlign();
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder getTextHAlign();
+  inline void setTextHAlign( ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader value);
+  inline void setTextHAlign(::kj::ArrayPtr<const  ::int8_t> value);
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder initTextHAlign(unsigned int size);
+  inline void adoptTextHAlign(::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>&& value);
+  inline ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>> disownTextHAlign();
+
+  inline bool hasTextVAlign();
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder getTextVAlign();
+  inline void setTextVAlign( ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader value);
+  inline void setTextVAlign(::kj::ArrayPtr<const  ::int8_t> value);
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder initTextVAlign(unsigned int size);
+  inline void adoptTextVAlign(::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>&& value);
+  inline ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>> disownTextVAlign();
+
+  inline bool hasTextFonts();
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder getTextFonts();
+  inline void setTextFonts( ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader value);
+  inline void setTextFonts(::kj::ArrayPtr<const  ::int8_t> value);
+  inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder initTextFonts(unsigned int size);
+  inline void adoptTextFonts(::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>&& value);
+  inline ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>> disownTextFonts();
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -2819,6 +2874,196 @@ inline void CompactLayerShapes::Builder::adoptShapeIdsPacked(
 inline ::capnp::Orphan< ::capnp::Data> CompactLayerShapes::Builder::disownShapeIdsPacked() {
   return ::capnp::_::PointerHelpers< ::capnp::Data>::disown(_builder.getPointerField(
       ::capnp::bounded<22>() * ::capnp::POINTERS));
+}
+
+inline bool CompactLayerShapes::Reader::hasTextOrients() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS).isNull();
+}
+inline bool CompactLayerShapes::Builder::hasTextOrients() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Reader CompactLayerShapes::Reader::getTextOrients() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::get(_reader.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::getTextOrients() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::get(_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS));
+}
+inline void CompactLayerShapes::Builder::setTextOrients( ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS), value);
+}
+inline void CompactLayerShapes::Builder::setTextOrients(::kj::ArrayPtr<const  ::uint8_t> value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::initTextOrients(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::init(_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS), size);
+}
+inline void CompactLayerShapes::Builder::adoptTextOrients(
+    ::capnp::Orphan< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>> CompactLayerShapes::Builder::disownTextOrients() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::uint8_t,  ::capnp::Kind::PRIMITIVE>>::disown(_builder.getPointerField(
+      ::capnp::bounded<23>() * ::capnp::POINTERS));
+}
+
+inline bool CompactLayerShapes::Reader::hasTextMags() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS).isNull();
+}
+inline bool CompactLayerShapes::Builder::hasTextMags() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Reader CompactLayerShapes::Reader::getTextMags() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::get(_reader.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::getTextMags() {
+  return ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::get(_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS));
+}
+inline void CompactLayerShapes::Builder::setTextMags( ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS), value);
+}
+inline void CompactLayerShapes::Builder::setTextMags(::kj::ArrayPtr<const double> value) {
+  ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::initTextMags(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::init(_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS), size);
+}
+inline void CompactLayerShapes::Builder::adoptTextMags(
+    ::capnp::Orphan< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>> CompactLayerShapes::Builder::disownTextMags() {
+  return ::capnp::_::PointerHelpers< ::capnp::List<double,  ::capnp::Kind::PRIMITIVE>>::disown(_builder.getPointerField(
+      ::capnp::bounded<24>() * ::capnp::POINTERS));
+}
+
+inline bool CompactLayerShapes::Reader::hasTextHAlign() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS).isNull();
+}
+inline bool CompactLayerShapes::Builder::hasTextHAlign() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader CompactLayerShapes::Reader::getTextHAlign() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::get(_reader.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::getTextHAlign() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::get(_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS));
+}
+inline void CompactLayerShapes::Builder::setTextHAlign( ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS), value);
+}
+inline void CompactLayerShapes::Builder::setTextHAlign(::kj::ArrayPtr<const  ::int8_t> value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::initTextHAlign(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::init(_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS), size);
+}
+inline void CompactLayerShapes::Builder::adoptTextHAlign(
+    ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>> CompactLayerShapes::Builder::disownTextHAlign() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::disown(_builder.getPointerField(
+      ::capnp::bounded<25>() * ::capnp::POINTERS));
+}
+
+inline bool CompactLayerShapes::Reader::hasTextVAlign() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS).isNull();
+}
+inline bool CompactLayerShapes::Builder::hasTextVAlign() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader CompactLayerShapes::Reader::getTextVAlign() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::get(_reader.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::getTextVAlign() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::get(_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS));
+}
+inline void CompactLayerShapes::Builder::setTextVAlign( ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS), value);
+}
+inline void CompactLayerShapes::Builder::setTextVAlign(::kj::ArrayPtr<const  ::int8_t> value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::initTextVAlign(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::init(_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS), size);
+}
+inline void CompactLayerShapes::Builder::adoptTextVAlign(
+    ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>> CompactLayerShapes::Builder::disownTextVAlign() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::disown(_builder.getPointerField(
+      ::capnp::bounded<26>() * ::capnp::POINTERS));
+}
+
+inline bool CompactLayerShapes::Reader::hasTextFonts() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS).isNull();
+}
+inline bool CompactLayerShapes::Builder::hasTextFonts() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader CompactLayerShapes::Reader::getTextFonts() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::get(_reader.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::getTextFonts() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::get(_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS));
+}
+inline void CompactLayerShapes::Builder::setTextFonts( ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS), value);
+}
+inline void CompactLayerShapes::Builder::setTextFonts(::kj::ArrayPtr<const  ::int8_t> value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::set(_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>::Builder CompactLayerShapes::Builder::initTextFonts(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::init(_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS), size);
+}
+inline void CompactLayerShapes::Builder::adoptTextFonts(
+    ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>> CompactLayerShapes::Builder::disownTextFonts() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::int8_t,  ::capnp::Kind::PRIMITIVE>>::disown(_builder.getPointerField(
+      ::capnp::bounded<27>() * ::capnp::POINTERS));
 }
 
 inline bool CompactBlock::Reader::hasLayerShapes() const {

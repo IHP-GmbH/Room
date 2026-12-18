@@ -401,6 +401,10 @@ void emit_text (room::Block &block, std::uint32_t layer_id, const db::Text &text
   const db::Vector disp = text.trans ().disp ();
   label.position = make_point (disp);
   label.height = static_cast<std::uint32_t> (std::max<db::Coord> (0, text.size ()));
+  label.orient = orient_from_fp (text.trans ().rot ());
+  label.halign = static_cast<std::int8_t> (text.halign ());
+  label.valign = static_cast<std::int8_t> (text.valign ());
+  label.font = static_cast<std::int8_t> (text.font ());
   block.shapes ().emplace_back (label);
   if (prop_id != 0) {
     block.shapes ().back ().properties () = properties_from_klayout (prop_id);

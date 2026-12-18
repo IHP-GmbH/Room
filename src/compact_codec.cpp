@@ -7,6 +7,7 @@
 
 #include "enums.h"
 #include "object_ids.h"
+#include "text_geom.h"
 #include "varint_codec.h"
 
 #include <design.capnp.h>
@@ -194,6 +195,11 @@ struct LayerBucket {
     std::vector<std::int64_t> textY;
     std::vector<std::uint32_t> textHeights;
     std::vector<std::string> texts;
+    std::vector<std::uint8_t> textOrients;
+    std::vector<double> textMags;
+    std::vector<std::int8_t> textHAlign;
+    std::vector<std::int8_t> textVAlign;
+    std::vector<std::int8_t> textFonts;
     std::vector<std::uint32_t> shapePropertyCounts;
     std::vector<Property> shapeProperties;
     std::vector<RectArraySpec> rectArrays;
@@ -754,6 +760,11 @@ std::map<std::uint32_t, LayerBucket> bucketShapes(const Block &block, bool detec
             bucket.textY.push_back(text.position.y);
             bucket.textHeights.push_back(text.height);
             bucket.texts.push_back(text.text);
+            bucket.textOrients.push_back(static_cast<std::uint8_t>(text.orient));
+            bucket.textMags.push_back(text.mag);
+            bucket.textHAlign.push_back(text.halign);
+            bucket.textVAlign.push_back(text.valign);
+            bucket.textFonts.push_back(text.font);
             appendShapeProperties(bucket, shape.properties());
             bucket.textIds.push_back(shape.id());
             break;
@@ -1136,6 +1147,18 @@ void writeLayerBucket(schema::CompactLayerShapes::Builder builder, const LayerBu
         textY.set(i, bucket.textY[i]);
         textHeights.set(i, bucket.textHeights[i]);
         texts.set(i, bucket.texts[i]);
+    }
+    auto textOrients = builder.initTextOrients(bucket.textOrients.size());
+    auto textMags = builder.initTextMags(bucket.textMags.size());
+    auto textHAlign = builder.initTextHAlign(bucket.textHAlign.size());
+    auto textVAlign = builder.initTextVAlign(bucket.textVAlign.size());
+    auto textFonts = builder.initTextFonts(bucket.textFonts.size());
+    for (std::size_t i = 0; i < bucket.texts.size(); ++i) {
+        textOrients.set(i, i < bucket.textOrients.size() ? bucket.textOrients[i] : 0);
+        textMags.set(i, i < bucket.textMags.size() ? bucket.textMags[i] : 1.0);
+        textHAlign.set(i, i < bucket.textHAlign.size() ? bucket.textHAlign[i] : static_cast<std::int8_t>(-1));
+        textVAlign.set(i, i < bucket.textVAlign.size() ? bucket.textVAlign[i] : static_cast<std::int8_t>(-1));
+        textFonts.set(i, i < bucket.textFonts.size() ? bucket.textFonts[i] : static_cast<std::int8_t>(-1));
     }
 
     auto propCounts = builder.initShapePropertyCounts(bucket.shapePropertyCounts.size());
@@ -1568,6 +1591,11 @@ void readLayerBucket(schema::CompactLayerShapes::Reader reader, Emit &&emit,
     const auto textY = reader.getTextY();
     const auto textHeights = reader.getTextHeights();
     const auto texts = reader.getTexts();
+    const auto textOrients = reader.getTextOrients();
+    const auto textMags = reader.getTextMags();
+    const auto textHAlign = reader.getTextHAlign();
+    const auto textVAlign = reader.getTextVAlign();
+    const auto textFonts = reader.getTextFonts();
     const std::size_t textCount = texts.size();
     for (std::size_t i = 0; i < textCount; ++i) {
         Shape::TextData data;
@@ -1576,6 +1604,21 @@ void readLayerBucket(schema::CompactLayerShapes::Reader reader, Emit &&emit,
         data.position.y = i < textY.size() ? textY[i] : 0;
         data.height = i < textHeights.size() ? textHeights[i] : 0;
         data.text = texts[i].cStr();
+        if (i < textOrients.size()) {
+            data.orient = orientFromByte(textOrients[i]);
+        }
+        if (i < textMags.size()) {
+            data.mag = textMags[i];
+        }
+        if (i < textHAlign.size()) {
+            data.halign = textHAlign[i];
+        }
+        if (i < textVAlign.size()) {
+            data.valign = textVAlign[i];
+        }
+        if (i < textFonts.size()) {
+            data.font = textFonts[i];
+        }
         Shape shape(data);
         assignShapeProperties(shape);
         emit(std::move(shape));

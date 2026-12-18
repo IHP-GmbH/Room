@@ -58,6 +58,11 @@ public:
         std::string text;
         std::uint32_t layerId = 0;
         std::uint32_t height = 0;
+        Orient orient = Orient::R0;
+        double mag = 1.0;
+        std::int8_t halign = -1; //!< KLayout HAlign; -1 = unset (NoHAlign)
+        std::int8_t valign = -1; //!< KLayout VAlign; -1 = unset (NoVAlign)
+        std::int8_t font = -1;   //!< KLayout Font; -1 = unset (NoFont)
     };
     struct ArcData {
         Point center;

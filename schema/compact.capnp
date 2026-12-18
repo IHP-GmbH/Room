@@ -118,6 +118,13 @@ struct CompactLayerShapes {
   # within a row), rect groups, loose polygons, polygon repeats, loose paths (arcs included),
   # path repeats, texts; each kind in list order. Readers and writers must keep it.
   shapeIdsPacked @23 :Data;
+
+  # Parallel to texts. Empty means every text is R0, mag 1, alignment/font unset.
+  textOrients @24 :List(UInt8);
+  textMags @25 :List(Float64);
+  textHAlign @26 :List(Int8);
+  textVAlign @27 :List(Int8);
+  textFonts @28 :List(Int8);
 }
 
 struct CompactBlock {

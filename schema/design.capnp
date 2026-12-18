@@ -6,6 +6,7 @@ $Cxx.namespace("room::schema");
 using Point     = import "common.capnp".Point;
 using Box       = import "common.capnp".Box;
 using Transform = import "common.capnp".Transform;
+using Orient    = import "common.capnp".Orient;
 using Property  = import "common.capnp".Property;
 
 struct RectGeom {
@@ -35,6 +36,12 @@ struct TextGeom {
   text     @1 :Text;
   layerId  @2 :UInt32;
   height   @3 :UInt32;
+  orient   @4 :Orient = r0;
+  mag      @5 :Float64 = 1.0;
+  # KLayout HAlign/VAlign/Font. -1 means unset (NoHAlign / NoVAlign / NoFont).
+  halign   @6 :Int8 = -1;
+  valign   @7 :Int8 = -1;
+  font     @8 :Int8 = -1;
 }
 
 struct ArcGeom {

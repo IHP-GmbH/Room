@@ -300,6 +300,11 @@ void writeShape(schema::Shape::Builder b, const Shape &shape)
         tb.setText(t.text);
         tb.setLayerId(t.layerId);
         tb.setHeight(t.height);
+        tb.setOrient(toSchemaOrient(t.orient));
+        tb.setMag(t.mag);
+        tb.setHalign(t.halign);
+        tb.setValign(t.valign);
+        tb.setFont(t.font);
         break;
     }
     case Shape::Type::Arc: {
@@ -394,6 +399,11 @@ Shape readShape(schema::Shape::Reader r)
         data.text = tr.getText().cStr();
         data.layerId = tr.getLayerId();
         data.height = tr.getHeight();
+        data.orient = fromSchemaOrient(tr.getOrient());
+        data.mag = tr.getMag();
+        data.halign = tr.getHalign();
+        data.valign = tr.getValign();
+        data.font = tr.getFont();
         shape = Shape(data);
         break;
     }

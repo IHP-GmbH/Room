@@ -564,9 +564,29 @@ void Reader::do_read (db::Layout &layout)
       if (const room::Shape::TextData *text = shape.text ()) {
         const unsigned int li = layer_mapper.layer_index (layer_spec_by_id (cell_name, text->layerId));
         const db::Point position = make_point (text->position);
-        db::Text label (text->text, db::Trans (db::Vector (position)));
+        db::FTrans rot (db::FTrans::r0);
+        switch (text->orient) {
+        case room::Orient::R0: rot = db::FTrans (db::FTrans::r0); break;
+        case room::Orient::R90: rot = db::FTrans (db::FTrans::r90); break;
+        case room::Orient::R180: rot = db::FTrans (db::FTrans::r180); break;
+        case room::Orient::R270: rot = db::FTrans (db::FTrans::r270); break;
+        case room::Orient::MY: rot = db::FTrans (db::FTrans::m0); break;
+        case room::Orient::MX: rot = db::FTrans (db::FTrans::m90); break;
+        case room::Orient::MX90: rot = db::FTrans (db::FTrans::m135); break;
+        case room::Orient::MY90: rot = db::FTrans (db::FTrans::m45); break;
+        }
+        db::Text label (text->text, db::Trans (rot.rot (), db::Vector (position)));
         if (text->height > 0) {
           label.size (cast_coord (text->height));
+        }
+        if (text->halign >= 0) {
+          label.halign (static_cast<db::HAlign> (text->halign));
+        }
+        if (text->valign >= 0) {
+          label.valign (static_cast<db::VAlign> (text->valign));
+        }
+        if (text->font >= 0) {
+          label.font (static_cast<db::Font> (text->font));
         }
         insert_shape (target_cell.shapes (li), label, prop_id);
       }
