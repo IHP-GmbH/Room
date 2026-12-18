@@ -143,15 +143,16 @@ bool writeFixtureGds(const std::string &path)
         std::int32_t y;
     };
     // Standard GDS: angle in ANGLE record, reflection in STRANS bit15.
+    // ROOM mirrors follow KLayout (m0→MY, m45→MY90, m90→MX, m135→MX90); see Room #21.
     const Inst insts[] = {
         {0x0000, 0.0, 0, 0},       // R0
         {0x0000, 90.0, 200, 0},    // R90
         {0x0000, 180.0, 400, 0},   // R180
         {0x0000, 270.0, 600, 0},   // R270
-        {0x8000, 0.0, 0, 200},     // MX
-        {0x8000, 90.0, 200, 200},  // MX90
-        {0x8000, 180.0, 400, 200}, // MY
-        {0x8000, 270.0, 600, 200}, // MY90
+        {0x8000, 0.0, 0, 200},     // MY  (KLayout m0)
+        {0x8000, 90.0, 200, 200},  // MY90 (KLayout m45)
+        {0x8000, 180.0, 400, 200}, // MX  (KLayout m90)
+        {0x8000, 270.0, 600, 200}, // MX90 (KLayout m135)
     };
     for (const Inst &inst : insts) {
         writeEmptyRec(f, 0x0A00); // SREF
@@ -240,7 +241,7 @@ int main(int argc, char *argv[])
 
     const room::Orient expected[] = {
         room::Orient::R0,   room::Orient::R90,  room::Orient::R180, room::Orient::R270,
-        room::Orient::MX,   room::Orient::MX90, room::Orient::MY,   room::Orient::MY90,
+        room::Orient::MY,   room::Orient::MY90, room::Orient::MX,   room::Orient::MX90,
     };
     for (std::size_t i = 0; i < 8; ++i) {
         if (!expectOrient(db, i, expected[i])) {

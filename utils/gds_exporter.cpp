@@ -268,6 +268,7 @@ void writeUnits(FILE *f, double dbuPerMicron)
 void orientToGdsStransAngle(Orient o, std::uint16_t &strans, double &angleDegrees)
 {
     // GDS: STRANS bit15 = reflect about X; rotation is a separate ANGLE record.
+    // ROOM Orient mirrors match KLayout/OASIS (Room #21): MY=m0, MY90=m45, MX=m90, MX90=m135.
     strans = 0;
     angleDegrees = 0.0;
     switch (o) {
@@ -282,18 +283,18 @@ void orientToGdsStransAngle(Orient o, std::uint16_t &strans, double &angleDegree
     case Orient::R270:
         angleDegrees = 270.0;
         break;
-    case Orient::MX:
+    case Orient::MY:
         strans = 0x8000;
         break;
-    case Orient::MX90:
+    case Orient::MY90:
         strans = 0x8000;
         angleDegrees = 90.0;
         break;
-    case Orient::MY:
+    case Orient::MX:
         strans = 0x8000;
         angleDegrees = 180.0;
         break;
-    case Orient::MY90:
+    case Orient::MX90:
         strans = 0x8000;
         angleDegrees = 270.0;
         break;

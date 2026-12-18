@@ -104,12 +104,13 @@ Orient orientFromAngle(double degrees, bool reflect)
     if (quadrant < 0) {
         quadrant += 4;
     }
+    // Match KLayout/OASIS ROOM Orient (Room #21): reflect+0° → MY (m0), not MX.
     if (reflect) {
         switch (quadrant) {
-        case 0: return Orient::MX;
-        case 1: return Orient::MX90;
-        case 2: return Orient::MY;
-        default: return Orient::MY90;
+        case 0: return Orient::MY;
+        case 1: return Orient::MY90;
+        case 2: return Orient::MX;
+        default: return Orient::MX90;
         }
     }
     switch (quadrant) {

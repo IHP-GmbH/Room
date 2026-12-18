@@ -5,7 +5,7 @@
 
 namespace room {
 
-/*! \brief Cell or instance orientation (GDS-style). */
+/*! \brief Cell or instance orientation (KLayout-aligned: MY=m0, MX=m90). */
 enum class Orient {
     R0, R90, R180, R270,
     MY, MX, MX90, MY90
