@@ -565,6 +565,15 @@ std::optional<std::string> formatLibPrimitiveLine(const Instance &inst, double d
         libName = qucsLibrary;
     }
 
+    // Qucs <Lib> import stores library/component as param.0/1 and values as param.2… (Room #20).
+    // Prefer those over resolved names when present so round-trip keeps w/l/m.
+    if (const std::string *p0 = findProperty(inst.properties(), "param.0"); p0 && !p0->empty()) {
+        if (const std::string *p1 = findProperty(inst.properties(), "param.1"); p1 && !p1->empty()) {
+            libName = *p0;
+            compName = *p1;
+        }
+    }
+
     std::ostringstream oss;
     oss << "<Lib " << instName << ' ' << active << ' '
         << static_cast<std::int64_t>(std::llround(dbuToEditorUnits(inst.transform().x, dbuPerEditorUnit))) << ' '
@@ -572,19 +581,35 @@ std::optional<std::string> formatLibPrimitiveLine(const Instance &inst, double d
         << textX << ' ' << textY << ' ' << mirror << ' ' << rotate << ' ' << quote(libName) << " 0 "
         << quote(compName) << " 0";
 
-    static const char *kParamOrder[] = {"l", "w", "ng", "m", "nf", "nr", "lab"};
-    for (const char *key : kParamOrder) {
-        if (const std::string *val = findProperty(inst.properties(), key)) {
-            if (!val->empty()) {
-                oss << ' ' << quote(*val) << " 1";
+    const bool hasQucsLibValueParams = findProperty(inst.properties(), "param.2") != nullptr;
+    if (hasQucsLibValueParams) {
+        for (int i = 2;; ++i) {
+            const std::string key = "param." + std::to_string(i);
+            const std::string *val = findProperty(inst.properties(), key);
+            if (val == nullptr) {
+                break;
+            }
+            std::string vis = "1";
+            if (const std::string *v = findProperty(inst.properties(), "visible." + std::to_string(i))) {
+                vis = *v;
+            }
+            oss << ' ' << quote(*val) << ' ' << vis;
+        }
+    } else {
+        static const char *kParamOrder[] = {"l", "w", "ng", "m", "nf", "nr", "lab"};
+        for (const char *key : kParamOrder) {
+            if (const std::string *val = findProperty(inst.properties(), key)) {
+                if (!val->empty()) {
+                    oss << ' ' << quote(*val) << " 1";
+                }
             }
         }
-    }
-    // Xschem iopin stores net name as "lab"; also accept param.0 from Qucs Port import.
-    if (!findProperty(inst.properties(), "lab")) {
-        if (const std::string *lab = findProperty(inst.properties(), "param.0")) {
-            if (!lab->empty()) {
-                oss << ' ' << quote(*lab) << " 1";
+        // Xschem iopin stores net name as "lab"; Port import may use param.0 (not a Lib path).
+        if (!findProperty(inst.properties(), "lab")) {
+            if (const std::string *lab = findProperty(inst.properties(), "param.0")) {
+                if (!lab->empty() && findProperty(inst.properties(), "param.1") == nullptr) {
+                    oss << ' ' << quote(*lab) << " 1";
+                }
             }
         }
     }

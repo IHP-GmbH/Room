@@ -336,6 +336,16 @@ std::vector<NetAnchor> collectNetAnchors(const Block &block, const PrimitiveReso
             continue;
         }
         if (isSupplyInstance(inst)) {
+            // Xschem vsource/isource: name the driven net after the instance (pin ~30 from center).
+            // Qucs-native Vdc/Vac/... use different pin axes; the same offset + large reachTol
+            // labeled *both* source nets and shorted the source (Room #20). Skip Qucs supplies.
+            const std::string stem = cellStem(inst.cellName());
+            const bool xschemSource = stem == "vsource" || stem == "isource" || stem == "vsource_pwl"
+                || stem == "isource_pwl" || stem == "vsource_arith" || stem == "isource_arith"
+                || stem.rfind("vsource", 0) == 0 || stem.rfind("isource", 0) == 0;
+            if (!xschemSource) {
+                continue;
+            }
             if (const std::string *compName = findProperty(inst.properties(), "name");
                 compName != nullptr && !compName->empty() && !isAnonymousNetLabel(*compName)) {
                 Point pos{inst.transform().x, inst.transform().y};
@@ -387,35 +397,38 @@ void applyAnchorsToWireProps(const std::vector<NetAnchor> &anchors, double dbuPe
                              std::vector<std::vector<Property>> &wireProps)
 {
     const std::int64_t snapTol = editorUnitsToDbu(3.0, dbuPerEditorUnit);
-    const std::int64_t reachTol = editorUnitsToDbu(40.0, dbuPerEditorUnit);
-    // Mid-segment ground hits with a large reachTol poison unrelated nets: a Pac signal
-    // dogleg that passes within ~40 editor units of another Pac's GND becomes "gnd"
-    // globally (SPICE node 0). Ground may only label wires at endpoints.
-    const std::int64_t groundSegTol = snapTol;
-
-    for (std::size_t i = 0; i < wirePaths.size() && i < wireProps.size(); ++i) {
-        const std::vector<Point> &pts = wirePaths[i].points;
-        if (pts.size() < 2) {
-            continue;
-        }
-        const std::string existing = wireLabelFromProps(wireProps[i]);
-        if (!existing.empty() && !isAnonymousNetLabel(existing)) {
-            continue;
-        }
-
-        for (const NetAnchor &anchor : anchors) {
-            const bool ground = isGroundAnchorName(anchor.name);
-            const std::int64_t segTol = ground ? groundSegTol : reachTol;
-            const bool touches = pointNear(pts.front(), anchor.position, snapTol)
-                || pointNear(pts.back(), anchor.position, snapTol)
-                || pointOnWireSegment(anchor.position, pts.front(), pts.back(), segTol);
-            if (!touches) {
+    // Only label a wire when an endpoint snaps to the anchor. Mid-segment reach used to
+    // let a misplaced Vdc anchor name *both* pins and short the source (Room #20).
+    auto applyPass = [&](bool groundOnly) {
+        for (std::size_t i = 0; i < wirePaths.size() && i < wireProps.size(); ++i) {
+            const std::vector<Point> &pts = wirePaths[i].points;
+            if (pts.size() < 2) {
                 continue;
             }
-            setWireLabel(wireProps[i], anchor.name, pts, dbuPerEditorUnit);
-            break;
+            const std::string existing = wireLabelFromProps(wireProps[i]);
+            if (!existing.empty() && !isAnonymousNetLabel(existing)) {
+                continue;
+            }
+
+            for (const NetAnchor &anchor : anchors) {
+                const bool ground = isGroundAnchorName(anchor.name);
+                if (groundOnly != ground) {
+                    continue;
+                }
+                const bool touches = pointNear(pts.front(), anchor.position, snapTol)
+                    || pointNear(pts.back(), anchor.position, snapTol);
+                if (!touches) {
+                    continue;
+                }
+                setWireLabel(wireProps[i], anchor.name, pts, dbuPerEditorUnit);
+                break;
+            }
         }
-    }
+    };
+
+    // Ground / existing names win over supply instance names.
+    applyPass(true);
+    applyPass(false);
 }
 
 struct EndpointKey {
