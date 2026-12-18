@@ -146,9 +146,12 @@ struct Elem {
     std::string sname;
     std::uint16_t strans = 0;
     double mag = 1.0;
+    bool hasMag = false;
+    bool hasWidth = false;
     double angle = 0.0;
     bool hasAngle = false;
     std::uint16_t presentation = 0;
+    bool hasPresentation = false;
     std::uint16_t columns = 1;
     std::uint16_t rows = 1;
 };
@@ -367,7 +370,9 @@ void commitElem(LibAcc &lib, CellAcc &cell, Elem &elem)
         const std::int64_t y = elem.points.empty() ? 0 : elem.points.front().y;
         layer.textX.push_back(x);
         layer.textY.push_back(y);
-        layer.textHeights.push_back(elem.width);
+        Shape::TextData sized;
+        applyGdsTextSize(sized, elem.width, elem.hasWidth, elem.mag, elem.hasMag, lib.dbuPerMicron);
+        layer.textHeights.push_back(sized.height);
         layer.texts.push_back(std::move(elem.text));
         double degrees = elem.angle;
         if (!elem.hasAngle && degrees == 0.0) {
@@ -377,9 +382,11 @@ void commitElem(LibAcc &lib, CellAcc &cell, Elem &elem)
             }
         }
         layer.textOrients.push_back(orientByte(orientFromAngle(degrees, (elem.strans & 0x8000) != 0)));
-        layer.textMags.push_back(elem.mag == 0.0 ? 1.0 : elem.mag);
+        layer.textMags.push_back(sized.mag);
         Shape::TextData style;
-        applyGdsTextPresentation(style, elem.presentation);
+        if (elem.hasPresentation) {
+            applyGdsTextPresentation(style, elem.presentation);
+        }
         layer.textHAlign.push_back(style.halign);
         layer.textVAlign.push_back(style.valign);
         layer.textFonts.push_back(style.font);
@@ -1363,6 +1370,7 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
         case GDS_PRESENTATION:
             if (payloadLen >= 2) {
                 elem.presentation = be16(payload);
+                elem.hasPresentation = true;
             }
             break;
         case GDS_PATHTYPE:
@@ -1374,9 +1382,11 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
             if (payloadLen >= 4) {
                 elem.signedWidth = be32(payload);
                 elem.width = static_cast<std::uint32_t>(elem.signedWidth);
+                elem.hasWidth = true;
             } else if (payloadLen >= 2) {
                 elem.signedWidth = static_cast<std::int32_t>(be16(payload));
                 elem.width = static_cast<std::uint32_t>(elem.signedWidth);
+                elem.hasWidth = true;
             }
             break;
         case GDS_BGNEXTN:
@@ -1417,6 +1427,7 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
         case GDS_MAG:
             if (payloadLen >= 8) {
                 elem.mag = readGdsReal(payload);
+                elem.hasMag = true;
             }
             break;
         case GDS_ANGLE:

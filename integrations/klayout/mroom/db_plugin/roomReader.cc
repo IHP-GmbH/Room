@@ -22,6 +22,7 @@
 #include "tlString.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -576,8 +577,13 @@ void Reader::do_read (db::Layout &layout)
         case room::Orient::MY90: rot = db::FTrans (db::FTrans::m45); break;
         }
         db::Text label (text->text, db::Trans (rot.rot (), db::Vector (position)));
-        if (text->height > 0) {
-          label.size (cast_coord (text->height));
+        std::uint32_t text_size = text->height;
+        if (text_size == 0 && text->mag > 0.0 && text->mag != 1.0 && layout.dbu () > 0.0) {
+          // Older ROOM files kept KLayout GDS MAG as text.mag with height 0.
+          text_size = static_cast<std::uint32_t> (std::llround (text->mag / layout.dbu ()));
+        }
+        if (text_size > 0) {
+          label.size (cast_coord (text_size));
         }
         if (text->halign >= 0) {
           label.halign (static_cast<db::HAlign> (text->halign));

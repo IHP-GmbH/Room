@@ -26,6 +26,10 @@ public:
     const std::vector<std::string> &                    warnings() const { return m_warnings; }
     const std::vector<std::string> &                    errors() const { return m_errors; }
 
+    /*! True when a TEXT has rotation, KLayout MAG size, WIDTH, or PRESENTATION.
+     *  OASIS TEXT cannot keep those fields, so GDS→OAS→ROOM must be skipped. */
+    static bool                                         hasAnnotatedTexts(const std::string &gdsPath);
+
 private:
     Options                                             m_options;
     mutable std::vector<std::string>                    m_warnings;

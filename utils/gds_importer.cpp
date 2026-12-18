@@ -270,8 +270,11 @@ struct ElementDraft {
     Transform transform{};
     std::uint16_t strans = 0;
     double mag = 1.0;
+    bool hasMag = false;
+    bool hasWidth = false;
     double angle = 0.0;
     std::uint16_t presentation = 0;
+    bool hasPresentation = false;
     std::vector<Property> properties;
 };
 
@@ -433,13 +436,14 @@ public:
                 Shape::TextData text;
                 text.layerId = ensureViewLayer(content, draft.layer, draft.dataType, LayerPurpose::Label);
                 text.text = draft.text;
-                text.height = draft.width;
+                applyGdsTextSize(text, draft.width, draft.hasWidth, draft.mag, draft.hasMag, dbuPerMicron);
                 if (!draft.points.empty()) {
                     text.position = draft.points.front();
                 }
                 text.orient = orientFromStransAndAngle(draft.strans, draft.angle);
-                text.mag = draft.mag == 0.0 ? 1.0 : draft.mag;
-                applyGdsTextPresentation(text, draft.presentation);
+                if (draft.hasPresentation) {
+                    applyGdsTextPresentation(text, draft.presentation);
+                }
                 Shape shape(text);
                 applyProperties(shape.properties(), draft.properties);
                 block.shapes().push_back(std::move(shape));
@@ -555,15 +559,18 @@ public:
             case GDS_PRESENTATION:
                 if (payloadLen >= 2) {
                     draft.presentation = be16(payload);
+                    draft.hasPresentation = true;
                 }
                 break;
             case GDS_WIDTH:
                 if (payloadLen >= 4) {
                     draft.signedWidth = be32(payload);
                     draft.width = static_cast<std::uint32_t>(draft.signedWidth);
+                    draft.hasWidth = true;
                 } else if (payloadLen >= 2) {
                     draft.signedWidth = static_cast<std::int32_t>(be16(payload));
                     draft.width = static_cast<std::uint32_t>(draft.signedWidth);
+                    draft.hasWidth = true;
                 }
                 break;
             case GDS_PATHTYPE:
@@ -603,6 +610,7 @@ public:
             case GDS_MAG:
                 if (payloadLen >= 8) {
                     draft.mag = readGdsReal(payload);
+                    draft.hasMag = true;
                 }
                 break;
             case GDS_ANGLE:
@@ -698,6 +706,49 @@ Database GdsImporter::importFile(const std::string &gdsPath) const
     }
     db.lib().recomputeAllBBoxes();
     return db;
+}
+
+bool GdsImporter::hasAnnotatedTexts(const std::string &gdsPath)
+{
+    std::ifstream in(gdsPath, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    bool inText = false;
+    bool annotated = false;
+    while (in) {
+        std::uint8_t hdr[4];
+        in.read(reinterpret_cast<char *>(hdr), 4);
+        if (in.gcount() != 4) {
+            break;
+        }
+        const std::uint16_t recLen = static_cast<std::uint16_t>((hdr[0] << 8) | hdr[1]);
+        const std::uint16_t recType = static_cast<std::uint16_t>((hdr[2] << 8) | hdr[3]);
+        if (recLen < 4) {
+            break;
+        }
+        const int payloadLen = static_cast<int>(recLen) - 4;
+        if (payloadLen > 0) {
+            in.seekg(payloadLen, std::ios::cur);
+            if (!in) {
+                break;
+            }
+        }
+        if (recType == 0x0C00) { // TEXT
+            inText = true;
+            annotated = false;
+        } else if (inText && (recType == 0x1701 || recType == 0x0F03 || recType == 0x1A01
+                              || recType == 0x1B05 || recType == 0x1C05)) {
+            annotated = true;
+        } else if (recType == 0x1100) { // ENDEL
+            if (inText && annotated) {
+                return true;
+            }
+            inText = false;
+            annotated = false;
+        }
+    }
+    return false;
 }
 
 } // namespace room

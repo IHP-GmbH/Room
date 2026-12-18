@@ -2,9 +2,67 @@
 
 #include "shape.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace room {
+
+/*! KLayout stores GDS text height in MAG (user units), not WIDTH. */
+inline double gdsUserUnitsPerDbu(double dbuPerMicron)
+{
+    return dbuPerMicron > 0.0 ? 1.0 / dbuPerMicron : 0.001;
+}
+
+inline std::uint32_t klayoutMagToTextHeight(double magUser, double dbuPerMicron)
+{
+    if (magUser <= 0.0 || dbuPerMicron <= 0.0) {
+        return 0;
+    }
+    const double height = magUser * dbuPerMicron;
+    if (height >= static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+        return std::numeric_limits<std::uint32_t>::max();
+    }
+    return static_cast<std::uint32_t>(std::llround(height));
+}
+
+inline double textHeightToKlayoutMag(std::uint32_t height, double mag, double dbuPerMicron)
+{
+    const double scale = (mag == 0.0) ? 1.0 : mag;
+    return static_cast<double>(height) * scale * gdsUserUnitsPerDbu(dbuPerMicron);
+}
+
+inline void applyGdsTextSize(Shape::TextData &text,
+                             std::uint32_t width,
+                             bool hasWidth,
+                             double mag,
+                             bool hasMag,
+                             double dbuPerMicron)
+{
+    if (hasWidth && width > 0) {
+        text.height = width;
+        if (hasMag) {
+            const double sizeUser = static_cast<double>(width) * gdsUserUnitsPerDbu(dbuPerMicron);
+            if (std::fabs(mag - sizeUser) <= 1e-6 * std::max(1.0, std::fabs(sizeUser))) {
+                // Same file written for KLayout: MAG repeats the WIDTH height.
+                text.mag = 1.0;
+            } else {
+                text.mag = mag == 0.0 ? 1.0 : mag;
+            }
+        } else {
+            text.mag = 1.0;
+        }
+        return;
+    }
+    if (hasMag && mag != 0.0) {
+        text.height = klayoutMagToTextHeight(mag, dbuPerMicron);
+        text.mag = 1.0;
+        return;
+    }
+    text.height = hasWidth ? width : 0;
+    text.mag = 1.0;
+}
 
 inline std::uint8_t orientByte(Orient o)
 {

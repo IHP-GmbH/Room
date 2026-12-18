@@ -333,7 +333,7 @@ std::vector<Point> closedRing(const std::vector<Point> &points)
 
 void writeStransMagAngle(FILE *f, const Transform &t);
 
-void writeShape(FILE *f, const std::vector<LayerSpec> &layers, const Shape &shape)
+void writeShape(FILE *f, const std::vector<LayerSpec> &layers, const Shape &shape, double dbuPerMicron)
 {
     switch (shape.type()) {
     case Shape::Type::Rect: {
@@ -402,16 +402,28 @@ void writeShape(FILE *f, const std::vector<LayerSpec> &layers, const Shape &shap
             writeInt16(f, GDS_LAYER, static_cast<std::int16_t>(layer));
             writeInt16(f, GDS_TEXTTYPE, static_cast<std::int16_t>(textType));
             const std::uint16_t presentation = gdsTextPresentation(*text);
-            if (presentation != 0) {
+            if (text->halign >= 0 || text->valign >= 0 || text->font >= 0) {
                 writeInt16(f, GDS_PRESENTATION, static_cast<std::int16_t>(presentation));
             }
             if (text->height > 0) {
                 writeInt32(f, GDS_WIDTH, static_cast<std::int32_t>(text->height));
             }
-            Transform textXf;
-            textXf.orient = text->orient;
-            textXf.mag = text->mag;
-            writeStransMagAngle(f, textXf);
+            std::uint16_t strans = 0;
+            double angleDegrees = 0.0;
+            orientToGdsStransAngle(text->orient, strans, angleDegrees);
+            const bool writeMag = text->height > 0 || (text->mag != 0.0 && text->mag != 1.0);
+            if (strans != 0 || angleDegrees != 0.0 || writeMag) {
+                writeInt16(f, GDS_STRANS, static_cast<std::int16_t>(strans));
+            }
+            if (writeMag) {
+                const double magUser = text->height > 0
+                    ? textHeightToKlayoutMag(text->height, text->mag, dbuPerMicron)
+                    : text->mag;
+                writeGdsReal(f, GDS_MAG, magUser);
+            }
+            if (angleDegrees != 0.0) {
+                writeGdsReal(f, GDS_ANGLE, angleDegrees);
+            }
             writeXY(f, {text->position});
             writeString(f, GDS_STRING, text->text);
             writeGdsProperties(f, shape.properties());
@@ -498,7 +510,7 @@ void writeInstance(FILE *f, const Instance &inst)
     writeSrefAt(f, inst, Point{t.x, t.y});
 }
 
-void writeCell(FILE *f, const std::vector<LayerSpec> &layers, const Cell &cell)
+void writeCell(FILE *f, const std::vector<LayerSpec> &layers, const Cell &cell, double dbuPerMicron)
 {
     const CellContent *content = cell.findContent(ViewType::Layout);
     if (!content) {
@@ -510,7 +522,7 @@ void writeCell(FILE *f, const std::vector<LayerSpec> &layers, const Cell &cell)
     writeGdsProperties(f, cell.properties());
 
     for (const Shape &shape : content->block().shapes()) {
-        writeShape(f, layers, shape);
+        writeShape(f, layers, shape, dbuPerMicron);
     }
     for (const Instance &inst : content->block().instances()) {
         writeInstance(f, inst);
@@ -557,7 +569,7 @@ void GdsExporter::exportFile(const Database &db, const std::string &gdsPath) con
         if (!content) {
             continue;
         }
-        writeCell(f, resolveViewLayers(*content, db.lib()), cell);
+        writeCell(f, resolveViewLayers(*content, db.lib()), cell, dbuPerMicron);
     }
 
     writeEmptyRec(f, GDS_ENDLIB);

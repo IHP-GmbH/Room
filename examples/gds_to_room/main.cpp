@@ -359,8 +359,12 @@ int main(int argc, char *argv[])
 
 #if defined(ROOM_GDS_VIA_OAS)
     const bool envDirect = std::getenv("ROOM_GDS_DIRECT") != nullptr;
-    const bool preferViaOas = forceViaOas || (!forceDirect && !envDirect && gdsFiles.size() == 1 &&
+    const bool annotatedTexts = gdsFiles.size() == 1 && room::GdsImporter::hasAnnotatedTexts(gdsFiles.front());
+    const bool preferViaOas = forceViaOas || (!forceDirect && !envDirect && !annotatedTexts && gdsFiles.size() == 1 &&
                                               !room::findKLayoutExecutable().empty());
+    if (annotatedTexts && !forceViaOas && !forceDirect) {
+        std::cout << "GDS texts have rotation, size, or alignment; using direct import (Door #45)\n";
+    }
     if (preferViaOas) {
         std::cout << "Importing GDS via OAS (KLayout): " << gdsFiles.front() << "\n";
         if (!importGdsViaOas(gdsFiles.front(), roomPath, db, warnings, errors)) {
