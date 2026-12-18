@@ -52,6 +52,7 @@ public:
                                                                 const std::vector<Point> *copies = nullptr,
                                                                 std::int64_t colY = 0, std::int64_t rowX = 0);
     void                                                addText(const std::string &text, std::int64_t x, std::int64_t y, std::uint32_t height);
+    void                                                addProperty(Property property);
     void                                                resolveTextPlaceholders(const std::vector<std::string> &names);
 
     void                                                finalize();
@@ -60,6 +61,7 @@ public:
 
 private:
     void                                                syncCurrentCell();
+    void                                                armShapeProperties();
     std::uint32_t                                       ensureViewLayer(std::uint16_t layerNum, std::uint16_t dataType, LayerPurpose purpose);
     LayerPurpose                                        rectanglePurpose() const;
 
@@ -69,6 +71,7 @@ private:
     Cell *                                              m_currentCell = nullptr;
     CellContent *                                       m_currentContent = nullptr;
     Block *                                             m_currentBlock = nullptr;
+    std::vector<Property> *                             m_propTarget = nullptr;
 
     std::uint64_t                                       m_modalLayer = 0;
     std::uint64_t                                       m_modalDatatype = 0;

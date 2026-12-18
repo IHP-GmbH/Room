@@ -513,6 +513,18 @@ if(ROOM_BUILD_TESTS)
                 TIMEOUT 30
             )
 
+            add_executable(oas_shape_properties tests/oas_shape_properties.cpp)
+            target_link_libraries(oas_shape_properties PRIVATE room_oas)
+            add_test(
+                NAME oas_shape_properties
+                COMMAND oas_shape_properties "${_ctest_out}/oas_shape_properties.oas"
+                WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            )
+            set_tests_properties(oas_shape_properties PROPERTIES
+                LABELS "oas;properties;issue-19"
+                TIMEOUT 30
+            )
+
             add_executable(oas_zero_size_rectangles tests/oas_zero_size_rectangles.cpp)
             target_link_libraries(oas_zero_size_rectangles PRIVATE room_oas)
             add_test(
@@ -544,7 +556,7 @@ if(ROOM_BUILD_TESTS)
             endif()
 
             if(WIN32 AND EXISTS "${_zlib_bin_dir}/zlib1.dll")
-                foreach(_oas_tool oas_hierarchy oas_progress_callbacks oas_propstring_not_cellname oas_zero_size_rectangles oas_room_roundtrip layout_exchange_bench)
+                foreach(_oas_tool oas_hierarchy oas_progress_callbacks oas_propstring_not_cellname oas_shape_properties oas_zero_size_rectangles oas_room_roundtrip layout_exchange_bench)
                     add_custom_command(TARGET ${_oas_tool} POST_BUILD
                         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                                 "${_zlib_bin_dir}/zlib1.dll"

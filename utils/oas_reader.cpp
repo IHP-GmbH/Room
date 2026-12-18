@@ -1,6 +1,7 @@
 #include "oas_reader.h"
 
 #include "database.h"
+#include "gds_property_codec.h"
 #include "oas_geometry.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -1027,47 +1029,6 @@ static inline bool trySkipXNameLike(OasCursor &c)
 }
 
 /*!********************************************************************************************************************
- * \brief Skips a property value and advances the cursor.
- *
- * Handles both real types (0..7) and additional property encodings (8..15 subset).
- *
- * \param c Cursor to advance.
- * \return True on success, false otherwise.
- *********************************************************************************************************************/
-static inline bool skipPropertyValue(OasCursor &c)
-{
-    std::uint64_t t = 0;
-    if (!readUInt(c, t)) return false;
-
-    if (t <= 7) {
-        switch (t) {
-        case 0: { std::uint64_t x; return readUInt(c, x); }
-        case 1: { std::uint64_t x; return readUInt(c, x); }
-        case 2: { std::uint64_t d; return readUInt(c, d); }
-        case 3: { std::uint64_t d; return readUInt(c, d); }
-        case 4: { std::uint64_t n, d; return readUInt(c, n) && readUInt(c, d); }
-        case 5: { std::uint64_t n, d; return readUInt(c, n) && readUInt(c, d); }
-        case 6: { if (!c.has(4)) return false; c.p += 4; return true; }
-        case 7: { if (!c.has(8)) return false; c.p += 8; return true; }
-        default: return false;
-        }
-    }
-
-    switch (t) {
-    case 8:  { std::uint64_t u; return readUInt(c, u); }
-    case 9:  { std::int64_t s;  return readSInt(c, s); }
-    case 10: { std::string x; return readAString(c, x); }
-    case 11: { ByteBuffer b; return readString(c, b); }
-    case 12: { std::string n; return readNString(c, n); }
-    case 13: { std::uint64_t rn; return readUInt(c, rn); }
-    case 14: { std::uint64_t rn; return readUInt(c, rn); }
-    case 15: { std::uint64_t rn; return readUInt(c, rn); }
-    default:
-        return false;
-    }
-}
-
-/*!********************************************************************************************************************
  * \brief Constructs an OASIS reader for a file.
  * \param fileName Path to the OASIS file.
  *********************************************************************************************************************/
@@ -1116,6 +1077,32 @@ static bool inflateRawDeflate(const std::uint8_t *src, int srcLen, int expectedO
     return true;
 }
 
+struct OasRefTable {
+    std::vector<std::string> values;
+    std::vector<char> defined;
+    std::uint64_t next = 0;
+};
+
+struct OasPropValue {
+    enum class Kind { Text, Int, Ref };
+    Kind kind = Kind::Text;
+    std::string text;
+    std::int64_t integer = 0;
+    std::uint64_t ref = 0;
+};
+
+struct OasModalProp {
+    bool valid = false;
+    bool sprop = false;
+    bool nameIsRef = false;
+    std::string name;
+    std::uint64_t nameRef = 0;
+    std::vector<OasPropValue> values;
+};
+
+constexpr const char kOasPendingProp[] = "\x01oas-pending";
+constexpr const char kSGdsPropertyName[] = "S_GDS_PROPERTY";
+
 /*!********************************************************************************************************************
  * \brief Parser state carried across record parsing.
  *********************************************************************************************************************/
@@ -1154,6 +1141,9 @@ struct OasParseState
     std::int32_t                                        modalPathEnd = 0;
     std::uint64_t                                       modalCtrap = 0;
     std::uint64_t                                       modalRadius = 0;
+    OasRefTable                                         propNames;
+    OasRefTable                                         propStrings;
+    OasModalProp                                        modalProp;
     std::shared_ptr<std::vector<std::string>>           textByRef = std::make_shared<std::vector<std::string>>();
     std::uint64_t                                       nextTextStringRef = 0;
     std::string                                         modalText;
@@ -1479,6 +1469,7 @@ static void resetCellModals(OasParseState &st)
     st.modalPathEnd = 0;
     st.modalCtrap = 0;
     st.modalRadius = 0;
+    st.modalProp = OasModalProp{};
 }
 
 static void placeCell(OasParseState &st, const std::string &name, std::int64_t x, std::int64_t y,
@@ -1590,6 +1581,470 @@ static bool ctrapPoints(std::uint64_t type, std::int64_t w, std::int64_t h, std:
     bboxW = static_cast<std::uint64_t>(std::max<std::int64_t>(maxX, 0));
     bboxH = static_cast<std::uint64_t>(std::max<std::int64_t>(maxY, 0));
     return points.size() >= 3;
+}
+
+static bool bindRef(OasRefTable &table, std::uint64_t rn, const std::string &value)
+{
+    if (rn > 10000000ULL) {
+        return false;
+    }
+    if (table.values.size() <= rn) {
+        table.values.resize(static_cast<std::size_t>(rn) + 1);
+        table.defined.resize(table.values.size());
+    }
+    table.values[static_cast<std::size_t>(rn)] = value;
+    table.defined[static_cast<std::size_t>(rn)] = 1;
+    if (table.next <= rn) {
+        table.next = rn + 1;
+    }
+    return true;
+}
+
+static bool lookupRef(const OasRefTable &table, std::uint64_t rn, std::string &out)
+{
+    if (rn >= table.defined.size() || !table.defined[static_cast<std::size_t>(rn)]) {
+        return false;
+    }
+    out = table.values[static_cast<std::size_t>(rn)];
+    return true;
+}
+
+static bool readDec(const std::string &in, std::size_t &i, std::uint64_t &value)
+{
+    if (i >= in.size() || in[i] < '0' || in[i] > '9') {
+        return false;
+    }
+    value = 0;
+    while (i < in.size() && in[i] >= '0' && in[i] <= '9') {
+        value = value * 10u + static_cast<std::uint64_t>(in[i] - '0');
+        ++i;
+    }
+    if (i >= in.size() || in[i] != '\n') {
+        return false;
+    }
+    ++i;
+    return true;
+}
+
+static std::string encodePending(const OasModalProp &modal)
+{
+    std::string out;
+    out.push_back(modal.sprop ? 'S' : 'U');
+    if (modal.nameIsRef) {
+        out.push_back('R');
+        out += std::to_string(modal.nameRef);
+        out.push_back('\n');
+    } else {
+        out.push_back('N');
+        out += std::to_string(modal.name.size());
+        out.push_back('\n');
+        out += modal.name;
+    }
+    out += std::to_string(modal.values.size());
+    out.push_back('\n');
+    for (const OasPropValue &v : modal.values) {
+        if (v.kind == OasPropValue::Kind::Ref) {
+            out.push_back('R');
+            out += std::to_string(v.ref);
+            out.push_back('\n');
+        } else if (v.kind == OasPropValue::Kind::Int) {
+            out.push_back('I');
+            if (v.integer < 0) {
+                out.push_back('-');
+                const auto mag = static_cast<std::uint64_t>(-(v.integer + 1)) + 1ULL;
+                out += std::to_string(mag);
+            } else {
+                out.push_back('+');
+                out += std::to_string(static_cast<std::uint64_t>(v.integer));
+            }
+            out.push_back('\n');
+        } else {
+            out.push_back('T');
+            out += std::to_string(v.text.size());
+            out.push_back('\n');
+            out += v.text;
+        }
+    }
+    return out;
+}
+
+static bool decodePending(const std::string &in, OasModalProp &modal)
+{
+    std::size_t i = 0;
+    if (in.size() < 2) {
+        return false;
+    }
+    if (in[i] == 'S') {
+        modal.sprop = true;
+    } else if (in[i] == 'U') {
+        modal.sprop = false;
+    } else {
+        return false;
+    }
+    ++i;
+    const char nameKind = in[i++];
+    if (nameKind == 'R') {
+        modal.nameIsRef = true;
+        if (!readDec(in, i, modal.nameRef)) {
+            return false;
+        }
+    } else if (nameKind == 'N') {
+        modal.nameIsRef = false;
+        std::uint64_t n = 0;
+        if (!readDec(in, i, n) || n > in.size() - i) {
+            return false;
+        }
+        modal.name.assign(in, i, static_cast<std::size_t>(n));
+        i += static_cast<std::size_t>(n);
+    } else {
+        return false;
+    }
+    std::uint64_t count = 0;
+    if (!readDec(in, i, count) || count > 1000000ULL) {
+        return false;
+    }
+    modal.values.clear();
+    modal.values.reserve(static_cast<std::size_t>(count));
+    for (std::uint64_t k = 0; k < count; ++k) {
+        if (i >= in.size()) {
+            return false;
+        }
+        OasPropValue value;
+        const char kind = in[i++];
+        if (kind == 'R') {
+            value.kind = OasPropValue::Kind::Ref;
+            if (!readDec(in, i, value.ref)) {
+                return false;
+            }
+        } else if (kind == 'I') {
+            if (i >= in.size()) {
+                return false;
+            }
+            const char sign = in[i++];
+            std::uint64_t mag = 0;
+            if ((sign != '+' && sign != '-') || !readDec(in, i, mag)) {
+                return false;
+            }
+            value.kind = OasPropValue::Kind::Int;
+            if (sign == '-') {
+                if (mag > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + 1ULL) {
+                    return false;
+                }
+                value.integer = mag == static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + 1ULL
+                                    ? std::numeric_limits<std::int64_t>::min()
+                                    : -static_cast<std::int64_t>(mag);
+            } else if (mag > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                return false;
+            } else {
+                value.integer = static_cast<std::int64_t>(mag);
+            }
+        } else if (kind == 'T') {
+            std::uint64_t n = 0;
+            if (!readDec(in, i, n) || n > in.size() - i) {
+                return false;
+            }
+            value.kind = OasPropValue::Kind::Text;
+            value.text.assign(in, i, static_cast<std::size_t>(n));
+            i += static_cast<std::size_t>(n);
+        } else {
+            return false;
+        }
+        modal.values.push_back(std::move(value));
+    }
+    modal.valid = true;
+    return i == in.size();
+}
+
+static bool readBeReal(OasCursor &c, int nbytes, double &out)
+{
+    if (!c.has(nbytes)) {
+        return false;
+    }
+    if (nbytes == 4) {
+        std::uint32_t bits = 0;
+        for (int i = 0; i < 4; ++i) {
+            bits = (bits << 8) | c.p[i];
+        }
+        c.p += 4;
+        float f = 0;
+        std::memcpy(&f, &bits, sizeof(f));
+        out = static_cast<double>(f);
+        return true;
+    }
+    std::uint64_t bits = 0;
+    for (int i = 0; i < 8; ++i) {
+        bits = (bits << 8) | c.p[i];
+    }
+    c.p += 8;
+    std::memcpy(&out, &bits, sizeof(out));
+    return true;
+}
+
+static bool readPropValue(OasCursor &c, OasPropValue &out)
+{
+    std::uint64_t type = 0;
+    if (!readUInt(c, type)) {
+        return false;
+    }
+    if (type <= 1) {
+        std::uint64_t x = 0;
+        if (!readUInt(c, x)) {
+            return false;
+        }
+        if (x <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            out.kind = OasPropValue::Kind::Int;
+            out.integer = type == 0 ? static_cast<std::int64_t>(x) : -static_cast<std::int64_t>(x);
+        } else {
+            out.kind = OasPropValue::Kind::Text;
+            out.text = (type == 0 ? std::string() : std::string("-")) + std::to_string(x);
+        }
+        return true;
+    }
+    if (type <= 5) {
+        std::uint64_t n = 1;
+        std::uint64_t d = 0;
+        if (type >= 4 && !readUInt(c, n)) {
+            return false;
+        }
+        if (!readUInt(c, d) || d == 0) {
+            return false;
+        }
+        const double mag = static_cast<double>(n) / static_cast<double>(d);
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%.17g", (type == 3 || type == 5) ? -mag : mag);
+        out.kind = OasPropValue::Kind::Text;
+        out.text = buf;
+        return true;
+    }
+    if (type == 6 || type == 7) {
+        double real = 0;
+        if (!readBeReal(c, type == 6 ? 4 : 8, real)) {
+            return false;
+        }
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%.17g", real);
+        out.kind = OasPropValue::Kind::Text;
+        out.text = buf;
+        return true;
+    }
+    switch (type) {
+    case 8: {
+        std::uint64_t u = 0;
+        if (!readUInt(c, u)) {
+            return false;
+        }
+        if (u <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            out.kind = OasPropValue::Kind::Int;
+            out.integer = static_cast<std::int64_t>(u);
+        } else {
+            out.kind = OasPropValue::Kind::Text;
+            out.text = std::to_string(u);
+        }
+        return true;
+    }
+    case 9: {
+        std::int64_t s = 0;
+        if (!readSInt(c, s)) {
+            return false;
+        }
+        out.kind = OasPropValue::Kind::Int;
+        out.integer = s;
+        return true;
+    }
+    case 10:
+    case 11:
+    case 12: {
+        std::string s;
+        if (!readAString(c, s)) {
+            return false;
+        }
+        out.kind = OasPropValue::Kind::Text;
+        out.text = std::move(s);
+        return true;
+    }
+    case 13:
+    case 14:
+    case 15: {
+        std::uint64_t rn = 0;
+        if (!readUInt(c, rn)) {
+            return false;
+        }
+        out.kind = OasPropValue::Kind::Ref;
+        out.ref = rn;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+enum class MakePropResult { Drop, Ready, Pending };
+
+static std::string encodeGdsTyped(bool isInt, std::int64_t integer, const std::string &text)
+{
+    if (isInt) {
+        if (integer >= -32768 && integer <= 32767) {
+            return "i2:" + std::to_string(integer);
+        }
+        return "i4:" + std::to_string(integer);
+    }
+    if (text.compare(0, 3, "i2:") == 0 || text.compare(0, 3, "i4:") == 0 ||
+        text.compare(0, 5, "rhex:") == 0 || text.compare(0, 2, "s:") == 0) {
+        return text;
+    }
+    return "s:" + text;
+}
+
+static bool parseAttr(bool isInt, std::int64_t integer, const std::string &text, int &attr)
+{
+    long value = 0;
+    if (isInt) {
+        value = static_cast<long>(integer);
+    } else {
+        if (text.empty()) {
+            return false;
+        }
+        char *end = nullptr;
+        value = std::strtol(text.c_str(), &end, 10);
+        if (end == text.c_str() || *end != '\0') {
+            return false;
+        }
+    }
+    if (value < 0 || value > 65535) {
+        return false;
+    }
+    attr = static_cast<int>(value);
+    return true;
+}
+
+static bool resolvePropValue(const OasPropValue &value, const OasRefTable &strings,
+                             bool &isInt, std::int64_t &integer, std::string &text)
+{
+    if (value.kind == OasPropValue::Kind::Int) {
+        isInt = true;
+        integer = value.integer;
+        return true;
+    }
+    if (value.kind == OasPropValue::Kind::Text) {
+        isInt = false;
+        text = value.text;
+        return true;
+    }
+    if (!lookupRef(strings, value.ref, text)) {
+        return false;
+    }
+    isInt = false;
+    return true;
+}
+
+static MakePropResult makeProperty(const OasModalProp &modal, const OasRefTable &names,
+                                   const OasRefTable &strings, Property &out)
+{
+    std::string name;
+    if (modal.nameIsRef) {
+        if (!lookupRef(names, modal.nameRef, name)) {
+            out = Property{kOasPendingProp, encodePending(modal)};
+            return MakePropResult::Pending;
+        }
+    } else {
+        name = modal.name;
+    }
+
+    bool unresolved = false;
+    std::vector<std::string> texts;
+    std::vector<char> ints;
+    std::vector<std::int64_t> integers;
+    texts.reserve(modal.values.size());
+    for (const OasPropValue &value : modal.values) {
+        bool isInt = false;
+        std::int64_t integer = 0;
+        std::string text;
+        if (!resolvePropValue(value, strings, isInt, integer, text)) {
+            unresolved = true;
+            break;
+        }
+        ints.push_back(isInt ? 1 : 0);
+        integers.push_back(integer);
+        texts.push_back(std::move(text));
+    }
+    if (unresolved) {
+        out = Property{kOasPendingProp, encodePending(modal)};
+        return MakePropResult::Pending;
+    }
+
+    if (modal.sprop) {
+        if (name != kSGdsPropertyName || texts.size() != 2) {
+            return MakePropResult::Drop;
+        }
+        int attr = 0;
+        if (!parseAttr(ints[0] != 0, integers[0], texts[0], attr)) {
+            return MakePropResult::Drop;
+        }
+        out = gds_prop::make(static_cast<std::int16_t>(attr),
+                             encodeGdsTyped(ints[1] != 0, integers[1], texts[1]));
+        return MakePropResult::Ready;
+    }
+
+    std::string joined;
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        if (i != 0) {
+            joined.push_back('\n');
+        }
+        joined += ints[i] ? std::to_string(integers[i]) : texts[i];
+    }
+    out = Property{std::move(name), std::move(joined)};
+    return MakePropResult::Ready;
+}
+
+static void attachModalProperty(OasParseState &st)
+{
+    if (st.geom == nullptr || !st.modalProp.valid) {
+        return;
+    }
+    if (!st.modalProp.nameIsRef && st.modalProp.name.empty()) {
+        return;
+    }
+    Property prop;
+    if (makeProperty(st.modalProp, st.propNames, st.propStrings, prop) == MakePropResult::Drop) {
+        return;
+    }
+    st.geom->addProperty(std::move(prop));
+}
+
+static void resolvePendingProperties(Database &db, const OasRefTable &names, const OasRefTable &strings)
+{
+    auto fix = [&](std::vector<Property> &props) {
+        std::vector<Property> kept;
+        kept.reserve(props.size());
+        for (Property &prop : props) {
+            if (prop.name != kOasPendingProp) {
+                kept.push_back(std::move(prop));
+                continue;
+            }
+            OasModalProp modal;
+            Property resolved;
+            if (!decodePending(prop.value, modal)) {
+                continue;
+            }
+            if (makeProperty(modal, names, strings, resolved) == MakePropResult::Ready) {
+                kept.push_back(std::move(resolved));
+            }
+        }
+        props.swap(kept);
+    };
+
+    fix(db.lib().properties());
+    for (Cell &cell : db.lib().cells()) {
+        fix(cell.properties());
+        if (CellContent *content = cell.findContent(ViewType::Layout)) {
+            for (Shape &shape : content->block().shapes()) {
+                fix(shape.properties());
+            }
+            for (Instance &inst : content->block().instances()) {
+                fix(inst.properties());
+            }
+        }
+    }
 }
 
 /*!********************************************************************************************************************
@@ -1790,14 +2245,27 @@ static bool parseOneRecord(OasCursor &c,
         bindTextRef(st, rn, s);
         goto done_ok;
     }
-    case 7:  { std::string s; if (!readNString(c, s)) goto done_fail; goto done_ok; }
-    case 8:  { std::string s; std::uint64_t rn = 0; if (!readNString(c, s)) goto done_fail; if (!readUInt(c, rn)) goto done_fail; goto done_ok; }
+    case 7: {
+        std::string s;
+        if (!readNString(c, s)) goto done_fail;
+        if (!bindRef(st.propNames, st.propNames.next, s)) goto done_fail;
+        goto done_ok;
+    }
+    case 8: {
+        std::string s;
+        std::uint64_t rn = 0;
+        if (!readNString(c, s)) goto done_fail;
+        if (!readUInt(c, rn)) goto done_fail;
+        if (!bindRef(st.propNames, rn, s)) goto done_fail;
+        goto done_ok;
+    }
     // OASIS records 9/10 are PROPSTRING (property-value strings), not CELLNAME.
     // Binding them into cellNameByRef / nextCellNameRef made KLayout PCell metadata
     // (e.g. "LIB=Basic", "P(Cmax)='8p'") steal cell-name refs. See issue #13.
     case 9: {
         std::string s;
         if (!readAString(c, s)) goto done_fail;
+        if (!bindRef(st.propStrings, st.propStrings.next, s)) goto done_fail;
         goto done_ok;
     }
     case 10: {
@@ -1805,6 +2273,7 @@ static bool parseOneRecord(OasCursor &c,
         std::uint64_t rn = 0;
         if (!readAString(c, s)) goto done_fail;
         if (!readUInt(c, rn)) goto done_fail;
+        if (!bindRef(st.propStrings, rn, s)) goto done_fail;
         goto done_ok;
     }
 
@@ -2250,36 +2719,45 @@ static bool parseOneRecord(OasCursor &c,
         std::uint8_t info = 0;
         if (!readByte(c, info)) goto done_fail;
 
-        const bool S    = (info & 0x01) != 0;
-        const bool N    = (info & 0x02) != 0;
-        const bool Cbit = (info & 0x04) != 0;
-        const bool V    = (info & 0x08) != 0;
+        const bool sprop = (info & 0x01) != 0;
+        const bool nameIsRef = (info & 0x02) != 0;
+        const bool hasName = (info & 0x04) != 0;
+        const bool reuseValues = (info & 0x08) != 0;
 
-        const std::uint64_t UUUU = (std::uint64_t(info) >> 4) & 0x0F;
-
-        if (Cbit) {
-            if (N) { std::uint64_t rn = 0; if (!readUInt(c, rn)) goto done_fail; }
-            else   { std::string s; if (!readNString(c, s)) goto done_fail; }
+        st.modalProp.valid = true;
+        st.modalProp.sprop = sprop;
+        if (hasName) {
+            if (nameIsRef) {
+                std::uint64_t rn = 0;
+                if (!readUInt(c, rn)) goto done_fail;
+                st.modalProp.nameIsRef = true;
+                st.modalProp.nameRef = rn;
+                st.modalProp.name.clear();
+            } else {
+                std::string s;
+                if (!readNString(c, s)) goto done_fail;
+                st.modalProp.nameIsRef = false;
+                st.modalProp.name = std::move(s);
+            }
         }
-
-        if (V) {
-            Q_UNUSED(S);
-            goto done_ok;
+        if (!reuseValues) {
+            std::uint64_t cnt = (std::uint64_t(info) >> 4) & 0x0F;
+            if (cnt == 15 && !readUInt(c, cnt)) goto done_fail;
+            if (cnt > 1000000ULL) goto done_fail;
+            st.modalProp.values.clear();
+            st.modalProp.values.reserve(static_cast<std::size_t>(cnt));
+            for (std::uint64_t i = 0; i < cnt; ++i) {
+                OasPropValue value;
+                if (!readPropValue(c, value)) goto done_fail;
+                st.modalProp.values.push_back(std::move(value));
+            }
         }
-
-        std::uint64_t cnt = 0;
-        if (UUUU < 15) cnt = UUUU;
-        else { if (!readUInt(c, cnt)) goto done_fail; }
-
-        for (std::uint64_t i = 0; i < cnt; ++i) {
-            if (!skipPropertyValue(c)) goto done_fail;
-        }
-
-        Q_UNUSED(S);
+        attachModalProperty(st);
         goto done_ok;
     }
 
     case 29:
+        attachModalProperty(st);
         goto done_ok;
 
     case 30: {
@@ -2416,6 +2894,9 @@ static bool parseOneRecord(OasCursor &c,
         st.modalPathEnd             = subSt.modalPathEnd;
         st.modalCtrap               = subSt.modalCtrap;
         st.modalRadius              = subSt.modalRadius;
+        st.propNames                = std::move(subSt.propNames);
+        st.propStrings              = std::move(subSt.propStrings);
+        st.modalProp                = std::move(subSt.modalProp);
         st.nextTextStringRef        = subSt.nextTextStringRef;
         st.nextCellNameRef          = subSt.nextCellNameRef;
 
@@ -2727,6 +3208,7 @@ bool OasReader::importDatabase(Database &db, const std::string &libName, double 
         return true;
     }
     geomCtx.resolveTextPlaceholders(state.textByRef ? *state.textByRef : std::vector<std::string>{});
+    resolvePendingProperties(db, state.propNames, state.propStrings);
 
     m_cellNamesByRef = state.cellNameByRef;
     m_warnings.insert(m_warnings.end(), geomCtx.warnings().begin(), geomCtx.warnings().end());

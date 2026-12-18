@@ -12,6 +12,7 @@ OasImportContext::OasImportContext(Database &db, std::string libName, double def
 {
     m_db.setGenerator("ROOM OasImporter");
     m_db.lib() = Lib(std::move(libName));
+    m_propTarget = &m_db.lib().properties();
 }
 
 void OasImportContext::setDbuPerMicron(double value)
@@ -61,6 +62,26 @@ void OasImportContext::beginCell(const std::string &name)
 {
     m_currentCellName = name;
     syncCurrentCell();
+    if (m_currentCell != nullptr) {
+        m_propTarget = &m_currentCell->properties();
+    } else {
+        m_propTarget = &m_db.lib().properties();
+    }
+}
+
+void OasImportContext::armShapeProperties()
+{
+    if (m_currentBlock != nullptr && !m_currentBlock->shapes().empty()) {
+        m_propTarget = &m_currentBlock->shapes().back().properties();
+    }
+}
+
+void OasImportContext::addProperty(Property property)
+{
+    if (m_propTarget == nullptr) {
+        m_propTarget = &m_db.lib().properties();
+    }
+    m_propTarget->push_back(std::move(property));
 }
 
 void OasImportContext::renameCell(const std::string &from, const std::string &to)
@@ -138,6 +159,7 @@ void OasImportContext::addPlacement(const std::string &cellName, std::int64_t x,
     transform.y = y;
     transform.orient = orient;
     Instance &instance = m_currentBlock->instances().emplace_back(cellName, transform);
+    m_propTarget = &instance.properties();
     if (offsets != nullptr && offsets->size() > 1) {
         instance.setOffsets(*offsets);
         return;
@@ -173,6 +195,7 @@ void OasImportContext::addRectangle(std::int64_t x, std::int64_t y, std::uint64_
         rect.rowX = rowX;
     }
     m_currentBlock->shapes().emplace_back(rect);
+    armShapeProperties();
 }
 
 void OasImportContext::addPolygon(const std::vector<Point> &points,
@@ -201,6 +224,7 @@ void OasImportContext::addPolygon(const std::vector<Point> &points,
         poly.rowX = rowX;
     }
     m_currentBlock->shapes().emplace_back(poly);
+    armShapeProperties();
 }
 
 void OasImportContext::addPath(const std::vector<Point> &points, std::uint32_t width,
@@ -234,6 +258,7 @@ void OasImportContext::addPath(const std::vector<Point> &points, std::uint32_t w
         path.rowX = rowX;
     }
     m_currentBlock->shapes().emplace_back(path);
+    armShapeProperties();
 }
 
 void OasImportContext::addText(const std::string &text,
@@ -255,6 +280,7 @@ void OasImportContext::addText(const std::string &text,
     textData.position = Point{x, y};
     textData.height = height;
     m_currentBlock->shapes().emplace_back(textData);
+    armShapeProperties();
 }
 
 void OasImportContext::resolveTextPlaceholders(const std::vector<std::string> &names)
