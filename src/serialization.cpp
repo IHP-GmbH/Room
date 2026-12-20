@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <queue>
 #include <stdexcept>
 #include <unordered_map>
@@ -1164,18 +1165,18 @@ Database loadLayoutBreadthFirst(const std::string &path,
                                 std::size_t shapeBudget,
                                 bool withIndex)
 {
-    // ROOMZ (compressed) cannot be FlatArray-mapped; decode to Cap'n Proto bytes first.
-    // Uncompressed files still go through decodeRoomFileBytes as a cheap copy.
-    const std::vector<std::uint8_t> buffer = readRoomFileBytes(path);
-    if (buffer.size() < sizeof(capnp::word) || buffer.size() % sizeof(capnp::word) != 0) {
+    // ROOMZ cannot be mapped; inflate once and share the bytes. Uncompressed
+    // files are memory-mapped so an overview touches only the pages it reads.
+    const RoomMessageSource held = openRoomMessageSource(path);
+    if (held.bytes == nullptr || held.size < sizeof(capnp::word) || held.size % sizeof(capnp::word) != 0) {
         throw std::runtime_error("Not a ROOM file (bad size): " + path);
     }
     capnp::ReaderOptions readerOptions;
     readerOptions.traversalLimitInWords =
-        (buffer.size() / sizeof(capnp::word)) * 2 + (1024 * 1024);
+        (held.size / sizeof(capnp::word)) * 2 + (1024 * 1024);
     capnp::FlatArrayMessageReader reader(
-        kj::arrayPtr(reinterpret_cast<const capnp::word *>(buffer.data()),
-                     buffer.size() / sizeof(capnp::word)),
+        kj::arrayPtr(reinterpret_cast<const capnp::word *>(held.bytes),
+                     held.size / sizeof(capnp::word)),
         readerOptions);
     const auto root = reader.getRoot<schema::Database>();
     const auto libReader = root.getLib();

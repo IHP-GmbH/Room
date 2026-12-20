@@ -138,6 +138,23 @@ target_include_directories(room PRIVATE
     "${ZSTD_DIR}/decompress")
 target_compile_definitions(room PRIVATE HUF_DISABLE_FAST_DECODE ZSTD_DISABLE_ASM)
 
+# Faster zlib inflate for ROOMZ files. libdeflate is several times faster than zlib
+# on large layouts; the on-disk ROOMZ format stays zlib-compatible.
+set(LIBDEFLATE_ROOT "${ROOM_ROOT}/third_party/libdeflate-1.27")
+file(GLOB LIBDEFLATE_SOURCES "${LIBDEFLATE_ROOT}/lib/*.c")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|i.86")
+    list(APPEND LIBDEFLATE_SOURCES "${LIBDEFLATE_ROOT}/lib/x86/cpu_features.c")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm")
+    list(APPEND LIBDEFLATE_SOURCES "${LIBDEFLATE_ROOT}/lib/arm/cpu_features.c")
+endif()
+target_sources(room PRIVATE ${LIBDEFLATE_SOURCES})
+target_include_directories(room PRIVATE "${LIBDEFLATE_ROOT}")
+if(MINGW AND CMAKE_C_COMPILER_VERSION VERSION_LESS 9)
+    # MinGW 8.1 binutils rejects the AVX .seh_savexmm records in adler32.c.
+    set_source_files_properties("${LIBDEFLATE_ROOT}/lib/adler32.c"
+        PROPERTIES COMPILE_OPTIONS "-fno-asynchronous-unwind-tables")
+endif()
+
 add_library(room_utils STATIC
     utils/gds_importer.cpp
     utils/gds_exporter.cpp

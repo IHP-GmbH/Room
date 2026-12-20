@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,20 @@ struct RoomFileReadTiming {
 
 /*! Read a .room file from disk into Cap'n Proto message bytes (handles ROOMZ). */
 std::vector<std::uint8_t> readRoomFileBytes(const std::string &path);
+
+/*! Same bytes as readRoomFileBytes(), shared so a second reader of the same
+ *  file revision does not inflate or copy the payload again. */
+std::shared_ptr<const std::vector<std::uint8_t>> readRoomFileBytesShared(const std::string &path);
+
+/*! Cap'n Proto message bytes for one .room file.
+ *  Uncompressed files are memory-mapped. ROOMZ stays inflated and shared. */
+struct RoomMessageSource {
+    const std::uint8_t *bytes = nullptr;
+    std::size_t size = 0;
+    std::shared_ptr<const void> hold;
+};
+
+RoomMessageSource openRoomMessageSource(const std::string &path);
 
 /*! Timings from the most recent readRoomFileBytes call on this thread. */
 RoomFileReadTiming lastRoomFileReadTiming();

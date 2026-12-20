@@ -1,16 +1,22 @@
 #include "room_file_io.h"
 
+#include "mapped_file.h"
+
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <kj/io.h>
 #include <zlib.h>
 #include <zstd.h>
+#include <libdeflate.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <sys/stat.h>
 
 namespace room {
 namespace {
@@ -258,6 +264,15 @@ std::vector<std::uint8_t> inflateRoomZ(const std::uint8_t *bytes, std::size_t si
     const std::size_t payloadSize = size - kRoomZHeaderSize;
 
     std::vector<std::uint8_t> out(static_cast<std::size_t>(uncompressed));
+    if (libdeflate_decompressor *decompressor = libdeflate_alloc_decompressor()) {
+        std::size_t actual = 0;
+        const libdeflate_result rc = libdeflate_zlib_decompress(
+            decompressor, payload, payloadSize, out.data(), out.size(), &actual);
+        libdeflate_free_decompressor(decompressor);
+        if (rc == LIBDEFLATE_SUCCESS && actual == uncompressed) {
+            return out;
+        }
+    }
     uLongf outLen = static_cast<uLongf>(out.size());
     const int rc = uncompress(out.data(), &outLen, payload, static_cast<uLong>(payloadSize));
     if (rc != Z_OK || outLen != uncompressed) {
@@ -335,29 +350,150 @@ RoomFileReadTiming lastRoomFileReadTiming()
     return g_lastReadTiming;
 }
 
-std::vector<std::uint8_t> readRoomFileBytes(const std::string &path)
+namespace {
+
+struct RoomFileStamp {
+    std::uint64_t size = 0;
+    std::int64_t mtime = 0;
+    bool ok = false;
+};
+
+RoomFileStamp roomFileStamp(const std::string &path)
 {
+    RoomFileStamp stamp;
+#ifdef _WIN32
+    struct _stat64 st;
+    if (_stat64(path.c_str(), &st) != 0) {
+        return stamp;
+    }
+#else
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+        return stamp;
+    }
+#endif
+    stamp.size = static_cast<std::uint64_t>(st.st_size);
+    stamp.mtime = static_cast<std::int64_t>(st.st_mtime);
+    stamp.ok = true;
+    return stamp;
+}
+
+struct InflatedRoomCache {
+    std::mutex mutex;
+    std::string path;
+    std::uint64_t size = 0;
+    std::int64_t mtime = 0;
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+};
+
+InflatedRoomCache &inflatedRoomCache()
+{
+    static InflatedRoomCache cache;
+    return cache;
+}
+
+} // namespace
+
+std::shared_ptr<const std::vector<std::uint8_t>> readRoomFileBytesShared(const std::string &path)
+{
+    const RoomFileStamp stamp = roomFileStamp(path);
+    InflatedRoomCache &cache = inflatedRoomCache();
+    // Hold the lock across the inflate so hierarchy sniff and snapshot share one decompress.
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (stamp.ok && cache.bytes && cache.path == path && cache.size == stamp.size
+        && cache.mtime == stamp.mtime) {
+        g_lastReadTiming.disk_s = 0;
+        g_lastReadTiming.inflate_s = 0;
+        return cache.bytes;
+    }
+
     const auto diskStarted = std::chrono::steady_clock::now();
     std::vector<std::uint8_t> raw = readFileBytes(path);
     const double disk_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - diskStarted).count();
     const bool zstd = isRoomZstdPayload(raw.data(), raw.size());
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes;
     if (!zstd && !isRoomZPayload(raw.data(), raw.size())) {
         g_lastReadTiming.disk_s = disk_s;
         g_lastReadTiming.inflate_s = 0;
-        // Uncompressed Cap'n Proto: keep the single buffer (no second copy).
-        return raw;
+        bytes = std::make_shared<const std::vector<std::uint8_t>>(std::move(raw));
+    } else {
+        const auto inflateStarted = std::chrono::steady_clock::now();
+        std::vector<std::uint8_t> inflated = zstd ? inflateRoomZstd(raw.data(), raw.size())
+                                                 : inflateRoomZ(raw.data(), raw.size());
+        const double inflate_s =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - inflateStarted).count();
+        g_lastReadTiming.disk_s = disk_s;
+        g_lastReadTiming.inflate_s = inflate_s;
+        bytes = std::make_shared<const std::vector<std::uint8_t>>(std::move(inflated));
     }
-    const auto inflateStarted = std::chrono::steady_clock::now();
-    std::vector<std::uint8_t> inflated = zstd ? inflateRoomZstd(raw.data(), raw.size())
-                                             : inflateRoomZ(raw.data(), raw.size());
-    const double inflate_s =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - inflateStarted).count();
-    raw.clear();
-    raw.shrink_to_fit();
-    g_lastReadTiming.disk_s = disk_s;
-    g_lastReadTiming.inflate_s = inflate_s;
-    return inflated;
+
+    // One cached payload: hierarchy sniff and the snapshot overview share the inflate.
+    // Skip huge messages so a multi-GB file does not stay resident.
+    constexpr std::size_t kMaxCachedBytes = 1536ull * 1024ull * 1024ull;
+    if (stamp.ok && bytes && bytes->size() <= kMaxCachedBytes) {
+        cache.path = path;
+        cache.size = stamp.size;
+        cache.mtime = stamp.mtime;
+        cache.bytes = bytes;
+    }
+    return bytes;
+}
+
+std::vector<std::uint8_t> readRoomFileBytes(const std::string &path)
+{
+    const std::shared_ptr<const std::vector<std::uint8_t>> bytes = readRoomFileBytesShared(path);
+    if (!bytes) {
+        return {};
+    }
+    return *bytes;
+}
+
+namespace {
+
+bool readRoomHeader(const std::string &path, std::uint8_t *header, std::size_t headerSize)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    in.read(reinterpret_cast<char *>(header), static_cast<std::streamsize>(headerSize));
+    return in.good() || in.gcount() == static_cast<std::streamsize>(headerSize);
+}
+
+} // namespace
+
+RoomMessageSource openRoomMessageSource(const std::string &path)
+{
+    std::uint8_t header[kRoomZHeaderSize] = {};
+    const bool haveHeader = readRoomHeader(path, header, sizeof(header));
+    const bool compressed = haveHeader
+        && (isRoomZPayload(header, sizeof(header)) || isRoomZstdPayload(header, sizeof(header)));
+    if (!compressed) {
+        try {
+            auto mapped = std::make_shared<MappedFile>(path);
+            if (mapped->data() != nullptr && mapped->size() > 0) {
+                RoomMessageSource source;
+                source.bytes = static_cast<const std::uint8_t *>(mapped->data());
+                source.size = static_cast<std::size_t>(mapped->size());
+                source.hold = std::shared_ptr<const void>(std::move(mapped));
+                g_lastReadTiming.disk_s = 0;
+                g_lastReadTiming.inflate_s = 0;
+                return source;
+            }
+        } catch (const std::exception &) {
+            // Fall back to a copied read when the mapping cannot be created.
+        }
+    }
+
+    const std::shared_ptr<const std::vector<std::uint8_t>> bytes = readRoomFileBytesShared(path);
+    RoomMessageSource source;
+    if (bytes) {
+        source.bytes = bytes->data();
+        source.size = bytes->size();
+        source.hold = std::shared_ptr<const void>(bytes);
+    }
+    return source;
 }
 
 } // namespace room

@@ -9,6 +9,7 @@
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -112,25 +113,25 @@ capnp::ReaderOptions largeRoomReaderOptions(std::uint64_t messageBytes)
     return opts;
 }
 
-/*! Decode ROOMZ if needed, then open as FlatArray (same path as Database::loadFromFile). */
-std::vector<std::uint8_t> openRoomMessageBytes(const std::string &path)
+/*! Decode ROOMZ if needed. Uncompressed files stay memory-mapped. */
+RoomMessageSource openRoomMessageBytes(const std::string &path)
 {
-    std::vector<std::uint8_t> buffer = readRoomFileBytes(path);
-    if (buffer.size() < sizeof(capnp::word) || buffer.size() % sizeof(capnp::word) != 0) {
+    RoomMessageSource held = openRoomMessageSource(path);
+    if (held.bytes == nullptr || held.size < sizeof(capnp::word) || held.size % sizeof(capnp::word) != 0) {
         throw std::runtime_error("Not a ROOM file (bad size): " + path);
     }
-    return buffer;
+    return held;
 }
 
 } // namespace
 
 RoomFileInfo sniffRoomFile(const std::string &path)
 {
-    const std::vector<std::uint8_t> buffer = openRoomMessageBytes(path);
+    const RoomMessageSource buffer = openRoomMessageBytes(path);
     capnp::FlatArrayMessageReader reader(
-        kj::arrayPtr(reinterpret_cast<const capnp::word *>(buffer.data()),
-                     buffer.size() / sizeof(capnp::word)),
-        largeRoomReaderOptions(buffer.size()));
+        kj::arrayPtr(reinterpret_cast<const capnp::word *>(buffer.bytes),
+                     buffer.size / sizeof(capnp::word)),
+        largeRoomReaderOptions(buffer.size));
     const auto root = reader.getRoot<schema::Database>();
 
     RoomFileInfo info;
@@ -149,11 +150,11 @@ RoomFileInfo sniffRoomFile(const std::string &path)
 
 RoomHierarchyInfo sniffRoomHierarchy(const std::string &path)
 {
-    const std::vector<std::uint8_t> buffer = openRoomMessageBytes(path);
+    const RoomMessageSource buffer = openRoomMessageBytes(path);
     capnp::FlatArrayMessageReader reader(
-        kj::arrayPtr(reinterpret_cast<const capnp::word *>(buffer.data()),
-                     buffer.size() / sizeof(capnp::word)),
-        largeRoomReaderOptions(buffer.size()));
+        kj::arrayPtr(reinterpret_cast<const capnp::word *>(buffer.bytes),
+                     buffer.size / sizeof(capnp::word)),
+        largeRoomReaderOptions(buffer.size));
     const auto root = reader.getRoot<schema::Database>();
     const auto lib = root.getLib();
 
