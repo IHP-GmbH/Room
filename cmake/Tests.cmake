@@ -94,6 +94,9 @@ if(ROOM_BUILD_TESTS)
     add_executable(gds_array_roundtrip tests/gds_array_roundtrip.cpp)
     target_link_libraries(gds_array_roundtrip PRIVATE room_utils)
 
+    add_executable(gds_context_info tests/gds_context_info.cpp)
+    target_link_libraries(gds_context_info PRIVATE room_utils)
+
     add_executable(gds_units_roundtrip tests/gds_units_roundtrip.cpp)
     target_link_libraries(gds_units_roundtrip PRIVATE room_utils)
 
@@ -188,6 +191,16 @@ if(ROOM_BUILD_TESTS)
     )
     set_tests_properties(gds_array_roundtrip PROPERTIES
         LABELS "gds;array"
+        TIMEOUT 30
+    )
+
+    add_test(
+        NAME gds_context_info
+        COMMAND gds_context_info "${_ctest_out}/gds_context_info"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(gds_context_info PROPERTIES
+        LABELS "gds;context;issue-25"
         TIMEOUT 30
     )
 
@@ -550,6 +563,18 @@ if(ROOM_BUILD_TESTS)
                 TIMEOUT 30
             )
 
+            add_executable(oas_repeated_text tests/oas_repeated_text.cpp)
+            target_link_libraries(oas_repeated_text PRIVATE room_oas)
+            add_test(
+                NAME oas_repeated_text
+                COMMAND oas_repeated_text "${_ctest_out}/oas_repeated_text.oas"
+                WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            )
+            set_tests_properties(oas_repeated_text PROPERTIES
+                LABELS "oas;text;issue-25"
+                TIMEOUT 30
+            )
+
             add_executable(oas_shape_properties tests/oas_shape_properties.cpp)
             target_link_libraries(oas_shape_properties PRIVATE room_oas)
             add_test(
@@ -593,7 +618,7 @@ if(ROOM_BUILD_TESTS)
             endif()
 
             if(WIN32 AND EXISTS "${_zlib_bin_dir}/zlib1.dll")
-                foreach(_oas_tool oas_hierarchy oas_progress_callbacks oas_propstring_not_cellname oas_shape_properties oas_zero_size_rectangles oas_room_roundtrip layout_exchange_bench)
+                foreach(_oas_tool oas_hierarchy oas_progress_callbacks oas_propstring_not_cellname oas_shape_properties oas_repeated_text oas_zero_size_rectangles oas_room_roundtrip layout_exchange_bench)
                     add_custom_command(TARGET ${_oas_tool} POST_BUILD
                         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                                 "${_zlib_bin_dir}/zlib1.dll"

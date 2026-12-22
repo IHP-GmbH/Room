@@ -10,10 +10,12 @@
 #include "layer_utils.h"
 #include "text_geom.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace room {
@@ -510,6 +512,94 @@ void writeInstance(FILE *f, const Instance &inst)
     writeSrefAt(f, inst, Point{t.x, t.y});
 }
 
+std::vector<std::string> contextStringsOf(const std::vector<Property> &props)
+{
+    std::vector<std::string> out;
+    for (const Property &prop : props) {
+        if (prop.name == gds_prop::kKLayoutContextProp && !prop.value.empty()) {
+            out.push_back(prop.value);
+        }
+    }
+    return out;
+}
+
+void writeContextString(FILE *f, std::size_t index, const std::string &value)
+{
+    constexpr std::size_t chunk = 32000;
+    if (index > 32767 || value.size() > chunk) {
+        const std::size_t chunks = (value.size() + chunk - 1) / chunk;
+        for (std::size_t part = chunks; part > 0; --part) {
+            const std::size_t i = part - 1;
+            const std::size_t pos = i * chunk;
+            std::string piece = "#" + std::to_string(index) + "," + std::to_string(i) + ":" +
+                                value.substr(pos, std::min(chunk, value.size() - pos));
+            writeInt16(f, GDS_PROPATTR, static_cast<std::int16_t>(index > 32767 ? 32767 : index));
+            writeString(f, GDS_PROPVALUE_STRING, piece);
+        }
+        return;
+    }
+    writeInt16(f, GDS_PROPATTR, static_cast<std::int16_t>(index));
+    writeString(f, GDS_PROPVALUE_STRING, value);
+}
+
+void writeContextHook(FILE *f, const std::string &cellName, const std::vector<std::string> &strings)
+{
+    if (cellName.empty()) {
+        writeEmptyRec(f, GDS_BOUNDARY);
+        writeInt16(f, GDS_LAYER, 0);
+        writeInt16(f, GDS_DATATYPE, 0);
+        const std::int32_t xy[10] = {};
+        std::uint8_t raw[40];
+        for (int i = 0; i < 10; ++i) {
+            raw[i * 4 + 0] = static_cast<std::uint8_t>((xy[i] >> 24) & 0xFF);
+            raw[i * 4 + 1] = static_cast<std::uint8_t>((xy[i] >> 16) & 0xFF);
+            raw[i * 4 + 2] = static_cast<std::uint8_t>((xy[i] >> 8) & 0xFF);
+            raw[i * 4 + 3] = static_cast<std::uint8_t>(xy[i] & 0xFF);
+        }
+        writeRec(f, GDS_XY, raw, 40);
+    } else {
+        writeEmptyRec(f, GDS_SREF);
+        writeString(f, GDS_SNAME, cellName);
+        const std::uint8_t xy[8] = {};
+        writeRec(f, GDS_XY, xy, 8);
+    }
+    for (std::size_t i = strings.size(); i > 0; --i) {
+        writeContextString(f, i - 1, strings[i - 1]);
+    }
+    writeEmptyRec(f, GDS_ENDEL);
+}
+
+void writeContextCell(FILE *f, const Database &db)
+{
+    const std::vector<std::string> libContext = contextStringsOf(db.lib().properties());
+    bool any = !libContext.empty();
+    for (const Cell &cell : db.lib().cells()) {
+        if (!contextStringsOf(cell.properties()).empty()) {
+            any = true;
+            break;
+        }
+    }
+    if (!any) {
+        return;
+    }
+
+    writeTime(f, GDS_BGNSTR);
+    writeString(f, GDS_STRNAME, gds_prop::kKLayoutContextCell);
+    if (!libContext.empty()) {
+        writeContextHook(f, {}, libContext);
+    }
+    for (const Cell &cell : db.lib().cells()) {
+        if (cell.name() == gds_prop::kKLayoutContextCell) {
+            continue;
+        }
+        const std::vector<std::string> strings = contextStringsOf(cell.properties());
+        if (!strings.empty()) {
+            writeContextHook(f, cell.name(), strings);
+        }
+    }
+    writeEmptyRec(f, GDS_ENDSTR);
+}
+
 void writeCell(FILE *f, const std::vector<LayerSpec> &layers, const Cell &cell, double dbuPerMicron)
 {
     const CellContent *content = cell.findContent(ViewType::Layout);
@@ -563,8 +653,12 @@ void GdsExporter::exportFile(const Database &db, const std::string &gdsPath) con
     writeTime(f, GDS_BGNLIB);
     writeString(f, GDS_LIBNAME, db.lib().name());
     writeUnits(f, dbuPerMicron);
+    writeContextCell(f, db);
 
     for (const Cell &cell : db.lib().cells()) {
+        if (cell.name() == gds_prop::kKLayoutContextCell) {
+            continue;
+        }
         const CellContent *content = cell.findContent(ViewType::Layout);
         if (!content) {
             continue;

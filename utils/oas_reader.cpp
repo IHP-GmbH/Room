@@ -1442,6 +1442,30 @@ static void placeOutline(OasParseState &st, std::vector<Point> points, const Oas
     st.geom->addPolygon(points, rep.columns, rep.rows, rep.stepX, rep.stepY, copies, rep.colY, rep.rowX);
 }
 
+static void addRepeatedTexts(OasParseState &st, bool repeated)
+{
+    if (st.geom == nullptr) {
+        return;
+    }
+    // OASIS TEXT has no size. The texttype field is the layer datatype, not a height.
+    const OasArray rep = repeated ? st.modalArray : OasArray{};
+    const std::int64_t x0 = st.modalTextX;
+    const std::int64_t y0 = st.modalTextY;
+    if (repeated && st.modalOffsets && st.modalOffsets->size() > 1 && rep.columns <= 1 && rep.rows <= 1) {
+        for (const Point &p : *st.modalOffsets) {
+            st.geom->addText(st.modalText, x0 + p.x, y0 + p.y, 0);
+        }
+        return;
+    }
+    const std::int64_t columns = std::max<std::int64_t>(1, rep.columns);
+    const std::int64_t rows = std::max<std::int64_t>(1, rep.rows);
+    for (std::int64_t r = 0; r < rows; ++r) {
+        for (std::int64_t k = 0; k < columns; ++k) {
+            st.geom->addText(st.modalText, x0 + k * rep.stepX + r * rep.rowX, y0 + r * rep.stepY + k * rep.colY, 0);
+        }
+    }
+}
+
 static void resetCellModals(OasParseState &st)
 {
     st.xyAbsolute = true;
@@ -2471,7 +2495,6 @@ static bool parseOneRecord(OasCursor &c,
             std::uint64_t ttype = 0;
             if (!readUInt(c, ttype)) goto done_fail;
             st.modalTextType = ttype;
-            st.modalTextHeight = static_cast<std::uint32_t>(ttype);
         }
 
         if (X && !readModalCoord(c, st.xyAbsolute, st.modalTextX)) goto done_fail;
@@ -2480,7 +2503,7 @@ static bool parseOneRecord(OasCursor &c,
         if (st.geom != nullptr) {
             st.geom->setModalLayer(st.modalTextLayer, st.modalTextType);
             if (R && !readArrayRep(c, st.modalArray, st.modalOffsets)) goto done_fail;
-            st.geom->addText(st.modalText, st.modalTextX, st.modalTextY, st.modalTextHeight);
+            addRepeatedTexts(st, R);
         } else if (R && !readArrayRep(c, st.modalArray, st.modalOffsets)) {
             goto done_fail;
         }

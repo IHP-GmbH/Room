@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <unordered_map>
@@ -317,6 +318,66 @@ public:
         ElementDraft draft;
         std::optional<std::int16_t> pendingPropAttr;
         double dbuPerMicron = m_options.defaultDbuPerMicron;
+        bool sawNamedCell = false;
+        bool inContextCell = false;
+        bool contextHook = false;
+        std::string contextTarget;
+        std::int16_t contextAttr = 0;
+        std::vector<std::string> contextStrings;
+        std::map<std::size_t, std::vector<std::string>> contextParts;
+        std::unordered_map<std::string, std::vector<std::string>> contextByCell;
+
+        auto finishContextHook = [&]() {
+            if (!contextHook) {
+                return;
+            }
+            for (auto &part : contextParts) {
+                if (part.first >= contextStrings.size()) {
+                    continue;
+                }
+                std::string &joined = contextStrings[part.first];
+                joined.clear();
+                for (const std::string &piece : part.second) {
+                    joined += piece;
+                }
+            }
+            contextByCell[contextTarget] = contextStrings;
+            contextHook = false;
+            contextTarget.clear();
+            contextStrings.clear();
+            contextParts.clear();
+        };
+
+        auto appendContextString = [&](const std::string &value) {
+            if (!contextHook) {
+                return;
+            }
+            if (!value.empty() && value[0] == '#') {
+                const std::size_t comma = value.find(',');
+                const std::size_t colon = value.find(':');
+                if (comma != std::string::npos && colon != std::string::npos && comma < colon) {
+                    try {
+                        const std::size_t index = static_cast<std::size_t>(std::stoul(value.substr(1, comma - 1)));
+                        const std::size_t part = static_cast<std::size_t>(std::stoul(value.substr(comma + 1, colon - comma - 1)));
+                        if (contextStrings.size() <= index) {
+                            contextStrings.resize(index + 1);
+                        }
+                        std::vector<std::string> &pieces = contextParts[index];
+                        if (pieces.size() <= part) {
+                            pieces.resize(part + 1);
+                        }
+                        pieces[part] = value.substr(colon + 1);
+                        return;
+                    } catch (...) {
+                    }
+                }
+            }
+            const std::size_t index = contextAttr < 0 ? 0 : static_cast<std::size_t>(contextAttr);
+            if (contextStrings.size() <= index) {
+                contextStrings.resize(index + 1);
+            }
+            contextStrings[index] = value;
+        };
 
         auto propertyTarget = [&]() -> std::vector<Property> * {
             if (draft.type != ElementDraft::Type::None) {
@@ -512,16 +573,33 @@ public:
             case GDS_STRNAME: {
                 flushDraft();
                 const std::string name = decodeGdsString(payload, payloadLen);
-                Cell &cell = db.lib().getOrCreateCell(name);
-                currentCell = &cell;
+                // KLayout writes library/PCell metadata as the first cell. Keep the strings,
+                // but do not turn that dummy cell into layout.
+                if (!sawNamedCell && name == gds_prop::kKLayoutContextCell) {
+                    inContextCell = true;
+                    currentCell = nullptr;
+                } else {
+                    inContextCell = false;
+                    Cell &cell = db.lib().getOrCreateCell(name);
+                    currentCell = &cell;
+                }
+                sawNamedCell = true;
                 break;
             }
             case GDS_ENDSTR:
                 flushDraft();
+                finishContextHook();
+                inContextCell = false;
                 currentCell = nullptr;
                 break;
             case GDS_BOUNDARY:
                 flushDraft();
+                if (inContextCell) {
+                    finishContextHook();
+                    contextHook = true;
+                    contextTarget.clear();
+                    break;
+                }
                 draft.type = ElementDraft::Type::Boundary;
                 break;
             case GDS_PATH:
@@ -538,6 +616,12 @@ public:
                 break;
             case GDS_SREF:
                 flushDraft();
+                if (inContextCell) {
+                    finishContextHook();
+                    contextHook = true;
+                    contextTarget.clear();
+                    break;
+                }
                 draft.type = ElementDraft::Type::Sref;
                 break;
             case GDS_AREF:
@@ -591,6 +675,10 @@ public:
                 }
                 break;
             case GDS_SNAME:
+                if (inContextCell) {
+                    contextTarget = decodeGdsString(payload, payloadLen);
+                    break;
+                }
                 draft.sname = decodeGdsString(payload, payloadLen);
                 break;
             case GDS_COLROW:
@@ -620,13 +708,23 @@ public:
                 break;
             case GDS_PROPATTR:
                 if (payloadLen >= 2) {
-                    pendingPropAttr = be16s(payload);
+                    if (inContextCell) {
+                        contextAttr = be16s(payload);
+                    } else {
+                        pendingPropAttr = be16s(payload);
+                    }
                 }
                 break;
             case GDS_PROPVALUE_I2:
             case GDS_PROPVALUE_I4:
             case GDS_PROPVALUE_REAL:
             case GDS_PROPVALUE_STRING:
+                if (inContextCell) {
+                    if (recType == GDS_PROPVALUE_STRING) {
+                        appendContextString(decodeGdsString(payload, payloadLen));
+                    }
+                    break;
+                }
                 appendPropValue(recType, payload, payloadLen);
                 break;
             case GDS_XY:
@@ -641,6 +739,10 @@ public:
                 }
                 break;
             case GDS_ENDEL:
+                if (inContextCell) {
+                    finishContextHook();
+                    break;
+                }
                 flushDraft();
                 break;
             case GDS_ENDLIB:
@@ -664,6 +766,23 @@ public:
         }
 
         db.lib().layers() = m_globalLayers;
+
+        auto attachContext = [](std::vector<Property> &props, const std::vector<std::string> &strings) {
+            for (const std::string &value : strings) {
+                if (!value.empty()) {
+                    props.push_back(Property{gds_prop::kKLayoutContextProp, value});
+                }
+            }
+        };
+        for (const auto &entry : contextByCell) {
+            if (entry.first.empty()) {
+                attachContext(db.lib().properties(), entry.second);
+                continue;
+            }
+            if (Cell *cell = db.lib().findCell(entry.first)) {
+                attachContext(cell->properties(), entry.second);
+            }
+        }
 
         return db;
     }

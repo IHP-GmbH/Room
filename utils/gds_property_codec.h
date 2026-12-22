@@ -10,6 +10,9 @@ namespace room {
 namespace gds_prop {
 
 constexpr const char kPrefix[] = "gds.prop.";
+// Same property name mroom uses for KLayout library/PCell context strings.
+constexpr const char kKLayoutContextProp[] = "KLAYOUT_CONTEXT";
+constexpr const char kKLayoutContextCell[] = "$$$CONTEXT_INFO$$$";
 
 inline Property make(std::int16_t attr, const std::string &typedValue)
 {

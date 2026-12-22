@@ -1280,6 +1280,8 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
     LibAcc lib;
     Elem elem;
     bool inCell = false;
+    bool sawNamedCell = false;
+    bool skipContextCell = false;
     std::vector<std::uint8_t> hold;
     std::vector<char> chunk(8 * 1024 * 1024);
 
@@ -1308,10 +1310,23 @@ GdsStreamImportResult importGdsStreamToRoom(const std::string &gdsPath, const st
             break;
         case GDS_STRNAME:
             if (inCell) {
-                lib.cells.back().name = decodeGdsString(payload, payloadLen);
+                const std::string name = decodeGdsString(payload, payloadLen);
+                // KLayout stores PCell metadata in a leading dummy cell. It is not layout.
+                if (!sawNamedCell && name == "$$$CONTEXT_INFO$$$") {
+                    lib.cells.pop_back();
+                    inCell = false;
+                    skipContextCell = true;
+                } else {
+                    lib.cells.back().name = name;
+                }
+                sawNamedCell = true;
             }
             break;
         case GDS_ENDSTR:
+            if (skipContextCell) {
+                skipContextCell = false;
+                break;
+            }
             if (inCell) {
                 commitElem(lib, lib.cells.back(), elem);
                 if (lib.cells.back().name.empty()) {
