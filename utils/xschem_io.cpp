@@ -2048,7 +2048,7 @@ void writePinRecord(std::ostream &out, const Shape::RectData &rect, const std::v
                            || findProperty(props, "name") != nullptr;
     std::vector<Property> pinProps;
     for (const Property &prop : props) {
-        if (prop.name == "pinWidth") {
+        if (prop.name == "pinWidth" || prop.name.rfind("editor.", 0) == 0) {
             continue;
         }
         if (devicePin && prop.name == "lab") {
@@ -2856,6 +2856,22 @@ bool isGraphShape(const Shape &shape)
     return isLayer2Box(shape) && isGraphBox(2, *findProperty(shape.properties(), "xschem.native.attributes"));
 }
 
+bool isElectricalSymbolPin(const Shape &shape)
+{
+    if (shape.type() != Shape::Type::Rect || shape.rect() == nullptr) {
+        return false;
+    }
+    if (const std::string *width = findProperty(shape.properties(), "pinWidth")) {
+        if (*width != "5") {
+            return false;
+        }
+    }
+    const auto &props = shape.properties();
+    return findProperty(props, "name") != nullptr || findProperty(props, "lab") != nullptr
+        || findProperty(props, "pinName") != nullptr || findProperty(props, "pinnumber") != nullptr
+        || findProperty(props, "sim_pinnumber") != nullptr || findProperty(props, "editor.pinnumber") != nullptr;
+}
+
 bool isValidGraphRecord(const std::string &record)
 {
     const std::size_t open = record.find('{');
@@ -3493,7 +3509,9 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
         buildNetsFromWires(wires, block);
     }
     // Compact ROOM storage regroups pin rectangles, so the electrical order has to be
-    // written on the pin. sim_pinnumber wins when every pin has one; otherwise file order.
+    // kept on the pin. sim_pinnumber wins when every pin has one; otherwise file order.
+    // Store a synthesized order as editor.pinnumber so Xschem round-trip does not grow
+    // a pinnumber= attribute the source file never had.
     {
         std::vector<Shape *> pins;
         bool allSim = true;
@@ -3501,7 +3519,8 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
             if (shape.type() != Shape::Type::Rect || shape.rect() == nullptr) {
                 continue;
             }
-            if (layerPurpose(content, shape.rect()->layerId) != LayerPurpose::Pin) {
+            if (layerPurpose(content, shape.rect()->layerId) != LayerPurpose::Pin
+                || !isElectricalSymbolPin(shape)) {
                 continue;
             }
             pins.push_back(&shape);
@@ -3511,7 +3530,8 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
         }
         int next = 1;
         for (Shape *pin : pins) {
-            if (findProperty(pin->properties(), "pinnumber") != nullptr) {
+            if (findProperty(pin->properties(), "pinnumber") != nullptr
+                || findProperty(pin->properties(), "editor.pinnumber") != nullptr) {
                 continue;
             }
             std::string number = std::to_string(next);
@@ -3520,7 +3540,7 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
                     number = *sim;
                 }
             }
-            pin->properties().push_back({"pinnumber", number});
+            pin->properties().push_back({"editor.pinnumber", number});
             ++next;
         }
     }

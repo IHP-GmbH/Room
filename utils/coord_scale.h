@@ -21,6 +21,9 @@ double dbuToEditorUnits(std::int64_t dbu, double dbuPerEditorUnit);
 /*! Map abstract orientation to Qucs LibComp mirror/rotate fields (MultiViewComponent::recreate semantics). */
 void orientToQucsPlacement(Orient orient, int &mirror, int &rotate);
 
+/*! Xschem turns clockwise; Qucs turns counter-clockwise. 90° and 270° swap. */
+int qucsRotateFromXschemOrient(int rotate);
+
 /*! Inverse of orientFromQucsSourcePlacement for Xschem → Qucs export of Volt_/Ampere_ sources. */
 void orientToQucsSourcePlacement(Orient orient, int &mirror, int &rotate);
 

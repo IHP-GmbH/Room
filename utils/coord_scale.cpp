@@ -35,6 +35,18 @@ double dbuToEditorUnits(std::int64_t dbu, double dbuPerEditorUnit)
     return static_cast<double>(dbu) / dbuPerEditorUnit;
 }
 
+int qucsRotateFromXschemOrient(int rotate)
+{
+    rotate &= 3;
+    if (rotate == 1) {
+        return 3;
+    }
+    if (rotate == 3) {
+        return 1;
+    }
+    return rotate;
+}
+
 void orientToQucsPlacement(Orient orient, int &mirror, int &rotate)
 {
     mirror = 0;

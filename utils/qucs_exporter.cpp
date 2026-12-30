@@ -169,6 +169,18 @@ std::string normalizeQucsViewPropertyLine(const std::string &line, const std::st
     return normalized;
 }
 
+bool xschemOriginPlacement(const Instance &inst)
+{
+    return findProperty(inst.properties(), "rotate") == nullptr
+        && findProperty(inst.properties(), "mirror") == nullptr;
+}
+
+bool isQucsCurrentSource(const std::string &type)
+{
+    return type == "Idc" || type == "Iac" || type == "Ipulse" || type == "Iexp" || type == "Irect"
+        || type == "Ifile" || type == "Ipwl" || type == "Iarith" || type == "isource";
+}
+
 int orientToQucsRotate(Orient orient)
 {
     int mirror = 0;
@@ -468,6 +480,35 @@ std::vector<std::pair<std::string, std::string>> synthesizePulseParamsFromStored
     return out;
 }
 
+std::string expandXschemNgspiceModels(std::string script)
+{
+    std::string models;
+    if (const char *root = std::getenv("PDK_ROOT"); root != nullptr && root[0] != '\0') {
+        const char *pdk = std::getenv("PDK");
+        const std::string name = (pdk != nullptr && pdk[0] != '\0') ? pdk : "ihp-sg13g2";
+        models = std::string(root) + "/" + name + "/libs.tech/ngspice/models";
+        for (char &ch : models) {
+            if (ch == '\\') {
+                ch = '/';
+            }
+        }
+    }
+    const char *vars[] = {"$::MODELS_NGSPICE", "${MODELS_NGSPICE}", "$MODELS_NGSPICE"};
+    for (const char *var : vars) {
+        const std::string from = var;
+        const std::string to = models.empty() ? std::string() : models;
+        for (std::size_t pos = 0; (pos = script.find(from, pos)) != std::string::npos;) {
+            std::size_t cut = from.size();
+            if (models.empty() && pos + cut < script.size() && (script[pos + cut] == '/' || script[pos + cut] == '\\')) {
+                ++cut;
+            }
+            script.replace(pos, cut, to);
+            pos += to.size();
+        }
+    }
+    return script;
+}
+
 } // namespace
 
 std::vector<std::pair<std::string, std::string>> synthesizeQucsParams(const std::string &type,
@@ -547,6 +588,7 @@ std::vector<std::pair<std::string, std::string>> synthesizeQucsParams(const std:
     }
     if (type == "INCLSCR") {
         std::string script = val.empty() ? ".LIB cornerMOSlv.lib mos_tt" : val;
+        script = expandXschemNgspiceModels(std::move(script));
         out.push_back({std::move(script), "1"});
         out.push_back({"", "0"});
         out.push_back({"", "0"});
@@ -689,6 +731,10 @@ std::optional<std::string> formatLibPrimitiveLine(const Instance &inst, double d
         && findProperty(inst.properties(), "rotate") == nullptr
         && findProperty(inst.properties(), "mirror") == nullptr) {
         rotate = (rotate + 3) & 3;
+    }
+    // Xschem rot 1/3 is clockwise. Qucs rotate 1/3 is counter-clockwise.
+    if (xschemOriginPlacement(inst)) {
+        rotate = qucsRotateFromXschemOrient(rotate);
     }
 
     // PDK symbols netlist via the .lib that declares the component. Design hierarchies keep techLibrary.
@@ -855,6 +901,23 @@ std::string formatComponentLine(const Instance &inst, double dbuPerEditorUnit, c
             && findProperty(inst.properties(), "rotate") == nullptr
             && findProperty(inst.properties(), "mirror") == nullptr) {
             rotate = (rotate + 3) & 3;
+        }
+    }
+    if (xschemOriginPlacement(inst) && sourceFormat != "qucs" && sourceFormat != "qucs_s") {
+        const bool historical = hasQucsHistoricalSourceRotate(inst.cellName())
+            || hasQucsHistoricalSourceRotate(xschemCellStem(inst.cellName()))
+            || hasQucsHistoricalSourceRotate(type);
+        if (historical) {
+            // Source placement already added the constructor +1. Swap the Xschem quarter first.
+            int base = (rotate + 3) & 3;
+            base = qucsRotateFromXschemOrient(base);
+            rotate = (base + 1) & 3;
+        } else {
+            rotate = qucsRotateFromXschemOrient(rotate);
+        }
+        // Qucs Idc/Iac take the plus node from the port opposite the Xschem "p" pin.
+        if (isQucsCurrentSource(type) || isQucsCurrentSource(xschemCellStem(inst.cellName()))) {
+            rotate = (rotate + 2) & 3;
         }
     }
 
@@ -1090,7 +1153,7 @@ std::vector<Point> symbolPinCentersDbu(const std::string &roomPath)
         if (layerId < content->layers().size()) {
             purpose = content->layers()[layerId].purpose;
         }
-        if (purpose != LayerPurpose::Pin) {
+        if (purpose != LayerPurpose::Pin || !room::xschem::isElectricalSymbolPin(shape)) {
             continue;
         }
         const Box &box = shape.rect()->box;
@@ -1434,6 +1497,9 @@ std::string pinNumberFromProperties(const std::vector<Property> &props)
     if (const std::string *number = findProperty(props, "pinnumber")) {
         return *number;
     }
+    if (const std::string *number = findProperty(props, "editor.pinnumber")) {
+        return *number;
+    }
     return "1";
 }
 
@@ -1487,6 +1553,9 @@ void appendPolygonLines(std::vector<std::string> &lines, const Shape::PolygonDat
 int electricalPinNumber(const std::vector<Property> &props, int fallback)
 {
     if (const std::string *number = findProperty(props, "pinnumber"); number && !number->empty()) {
+        return std::atoi(number->c_str());
+    }
+    if (const std::string *number = findProperty(props, "editor.pinnumber"); number && !number->empty()) {
         return std::atoi(number->c_str());
     }
     if (const std::string *number = findProperty(props, "sim_pinnumber"); number && !number->empty()) {
@@ -1563,7 +1632,7 @@ std::vector<std::string> symbolLinesFromBlock(const CellContent &content, double
             if (room::xschem::isGraphShape(shape)) {
                 break;
             }
-            if (purpose == LayerPurpose::Pin) {
+            if (purpose == LayerPurpose::Pin && room::xschem::isElectricalSymbolPin(shape)) {
                 const std::int64_t cx = toQucsCoord((rect->box.llx + rect->box.urx) / 2, dbuPerEditorUnit);
                 const std::int64_t cy = toQucsCoord((rect->box.lly + rect->box.ury) / 2, dbuPerEditorUnit);
                 emitPort(cx, cy, shape.properties());
@@ -1606,7 +1675,9 @@ std::vector<std::string> symbolLinesFromBlock(const CellContent &content, double
 
     bool numbered = !pins.empty();
     for (const PinEmit &pin : pins) {
-        if (findProperty(pin.props, "pinnumber") == nullptr && findProperty(pin.props, "sim_pinnumber") == nullptr) {
+        if (findProperty(pin.props, "pinnumber") == nullptr
+            && findProperty(pin.props, "editor.pinnumber") == nullptr
+            && findProperty(pin.props, "sim_pinnumber") == nullptr) {
             numbered = false;
         }
     }

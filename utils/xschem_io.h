@@ -136,6 +136,9 @@ bool isGraphBox(int layer, const std::string &attributes);
 bool isLayer2Box(const Shape &shape);
 // Whether a shape is a graph box (a layer 2 box that isGraphBox accepts).
 bool isGraphShape(const Shape &shape);
+// A symbol pin is a named box on Xschem layer 5. Layer-4 rectangles and unnamed
+// layer-5 boxes are drawings; numbering them shifts every real pin.
+bool isElectricalSymbolPin(const Shape &shape);
 // A stored whole integer (a layer or a position), read as the native editor reads it: no spaces, no
 // sign on unsigned types. Throws "Invalid number in <name>: '<value>'".
 template <class T> T integerField(const std::string &name, const std::string &value)

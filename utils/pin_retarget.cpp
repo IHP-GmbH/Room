@@ -128,6 +128,9 @@ Point qucsLibPinWorldEditor(const Instance &inst, Point localQucs, double dbuPer
     int mirror = 0;
     int rotate = 0;
     orientToQucsPlacement(inst.transform().orient, mirror, rotate);
+    if (findProp(inst.properties(), "rotate") == nullptr && findProp(inst.properties(), "mirror") == nullptr) {
+        rotate = qucsRotateFromXschemOrient(rotate);
+    }
     Point placed = localQucs;
     if (mirror != 0 && (rotate & 3) == 2) {
         placed.x = -placed.x;
