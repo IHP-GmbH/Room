@@ -161,6 +161,7 @@ add_library(room_utils STATIC
     utils/gds_stream_import.cpp
     utils/qucs_importer.cpp
     utils/qucs_exporter.cpp
+    utils/qucs_lib_catalog.cpp
     utils/pulse_params.cpp
     utils/curved_boundary.cpp
     utils/qucs_block_codec.cpp

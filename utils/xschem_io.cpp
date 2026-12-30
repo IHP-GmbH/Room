@@ -3492,6 +3492,38 @@ void importRecords(const std::vector<std::string> &records, Cell &cell, CellCont
     } else {
         buildNetsFromWires(wires, block);
     }
+    // Compact ROOM storage regroups pin rectangles, so the electrical order has to be
+    // written on the pin. sim_pinnumber wins when every pin has one; otherwise file order.
+    {
+        std::vector<Shape *> pins;
+        bool allSim = true;
+        for (Shape &shape : block.shapes()) {
+            if (shape.type() != Shape::Type::Rect || shape.rect() == nullptr) {
+                continue;
+            }
+            if (layerPurpose(content, shape.rect()->layerId) != LayerPurpose::Pin) {
+                continue;
+            }
+            pins.push_back(&shape);
+            if (findProperty(shape.properties(), "sim_pinnumber") == nullptr) {
+                allSim = false;
+            }
+        }
+        int next = 1;
+        for (Shape *pin : pins) {
+            if (findProperty(pin->properties(), "pinnumber") != nullptr) {
+                continue;
+            }
+            std::string number = std::to_string(next);
+            if (allSim) {
+                if (const std::string *sim = findProperty(pin->properties(), "sim_pinnumber")) {
+                    number = *sim;
+                }
+            }
+            pin->properties().push_back({"pinnumber", number});
+            ++next;
+        }
+    }
     block.recomputeBBox();
     if (content.dbuPerEditorUnit() <= 0.0) {
         content.setDbuPerEditorUnit(g_dbuPerEditorUnit);

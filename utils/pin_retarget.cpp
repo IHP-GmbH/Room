@@ -113,7 +113,8 @@ std::vector<std::string> ihpFetPinNetNames(const Instance &inst, const Block &bl
     if (!isIhpFetModel(pinRetargetModelName(inst))) {
         return names;
     }
-    static const Point kXschem[] = {{20, -30}, {20, 30}, {20, 0}, {-20, 0}};
+    // Qucs Ports are indexed by pin number: D, G, S, B.
+    static const Point kXschem[] = {{20, -30}, {-20, 0}, {20, 30}, {20, 0}};
     names.reserve(4);
     for (const Point &local : kXschem) {
         names.push_back(coreNetAtPoint(block, xschemPinWorldDbu(inst, local, dbuPerEditorUnit), dbuPerEditorUnit));

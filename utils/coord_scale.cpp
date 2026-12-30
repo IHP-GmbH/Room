@@ -105,7 +105,7 @@ bool hasQucsHistoricalSourceRotate(const std::string &cellOrType)
         "Vfile",       "Vpwl",        "Varith",         "Idc",           "Iac",
         "Ipulse",      "Iexp",        "Irect",          "Ifile",         "Ipwl",
         "Iarith",      "vsource.sym", "isource.sym",    "vsource_pwl.sym", "isource_pwl.sym",
-        "vsource_arith.sym", "isource_arith.sym", "vsource", "isource", "vsource_pwl",
+        "vsource_arith.sym", "isource_arith.sym", "vsource", "isource", "res", "res.sym", "R", "vsource_pwl",
         "isource_pwl", "vsource_arith", "isource_arith",
     };
     for (const char *type : kTypes) {

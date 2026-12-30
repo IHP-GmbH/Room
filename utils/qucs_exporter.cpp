@@ -13,12 +13,16 @@
 #include "net_name_propagation.h"
 #include "pin_retarget.h"
 #include "primitive_resolver.h"
+#include "room_json_io.h"
 #include "property.h"
 #include "pulse_params.h"
+#include "qucs_lib_catalog.h"
 #include "shape.h"
 #include "xschem_format.h"
 #include "xschem_io.h"
+#include "xschem_symbols.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cctype>
 #include <cstdlib>
@@ -219,11 +223,21 @@ std::string qucsComponentType(const std::string &cellName);
 std::string qucsComponentTypeForInstance(const Instance &inst);
 bool isNativeQucsComponentType(const std::string &type);
 
+bool isAttachedHelperLibrary(const std::string &techLibrary)
+{
+    return techLibrary == "analogLib" || techLibrary == "commonLib";
+}
+
 bool shouldUseLibPrimitiveExport(const ResolvedPrimitive &resolved)
 {
     const std::string stem = xschemCellStem(resolved.cellName);
-    if (stem.rfind("title", 0) == 0) {
-        return true;
+    // analogLib and commonLib are attached by the user. Their cells become native
+    // Qucs components or stay out of the netlist; they are not Qucs .lib parts.
+    if (isAttachedHelperLibrary(resolved.techLibrary)) {
+        return false;
+    }
+    if (stem.rfind("title", 0) == 0 || stem.rfind("annotate_", 0) == 0) {
+        return false;
     }
     if (isQucsSchematicDecoration(resolved.cellName)) {
         return false;
@@ -231,6 +245,10 @@ bool shouldUseLibPrimitiveExport(const ResolvedPrimitive &resolved)
     const std::string mapped = qucsComponentType(resolved.cellName);
     // Remapped (vsource→Vpulse, res→R, …) or identity-but-built-in (Vdc, INCLSCR, .TR).
     if (mapped != stem || isNativeQucsComponentType(mapped)) {
+        return false;
+    }
+    // Xschem global labels and no-connect markers are not Qucs library parts.
+    if (stem == "sub" || stem == "noconn") {
         return false;
     }
     // Use <Lib> only for cells without a built-in Qucs component mapping (PDK, hierarchy).
@@ -301,17 +319,28 @@ std::string qucsComponentTypeForInstance(const Instance &inst)
         }
         return *qt;
     }
-    // commonLib vsource: DC-like value → Vdc, otherwise Vpulse.
     const std::string stem = xschemCellStem(inst.cellName());
-    if (stem == "vsource") {
-        if (const std::string *value = findProperty(inst.properties(), "value")) {
-            const std::string &v = *value;
-            if (v.find("PULSE") != std::string::npos || v.find("pulse") != std::string::npos ||
-                v.find("SIN") != std::string::npos || v.find("EXP") != std::string::npos) {
-                return "Vpulse";
-            }
-            return "Vdc";
+    if (stem == "vsource" || stem == "isource") {
+        const std::string *value = findProperty(inst.properties(), "value");
+        const std::string v = value ? *value : std::string{};
+        std::string lower = v;
+        for (char &ch : lower) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
+        if (lower.find("portnum") != std::string::npos) {
+            return stem == "vsource" ? "Pac" : "Iac";
+        }
+        if (lower.find("sin(") != std::string::npos || lower.find(" ac ") != std::string::npos
+            || lower.rfind("ac ", 0) == 0 || lower.find("dc ") != std::string::npos && lower.find("ac") != std::string::npos) {
+            return stem == "vsource" ? "Vac" : "Iac";
+        }
+        if (lower.find("exp(") != std::string::npos) {
+            return stem == "vsource" ? "Vexp" : "Iexp";
+        }
+        if (lower.find("pulse") != std::string::npos) {
+            return stem == "vsource" ? "Vpulse" : "Ipulse";
+        }
+        return stem == "vsource" ? "Vdc" : "Idc";
     }
     return qucsComponentType(inst.cellName());
 }
@@ -518,9 +547,84 @@ std::vector<std::pair<std::string, std::string>> synthesizeQucsParams(const std:
     }
     if (type == "INCLSCR") {
         std::string script = val.empty() ? ".LIB cornerMOSlv.lib mos_tt" : val;
-        out.push_back({sanitizeSingleLineProperty(std::move(script)), "1"});
+        out.push_back({std::move(script), "1"});
         out.push_back({"", "0"});
         out.push_back({"", "0"});
+        return out;
+    }
+    if (type == "Vac" || type == "Iac") {
+        std::string dc = "0";
+        std::string ac = val.empty() ? "1" : val;
+        std::string freq = "1 GHz";
+        std::string lower = val;
+        for (char &ch : lower) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        const auto sinPos = lower.find("sin(");
+        if (sinPos != std::string::npos) {
+            const auto close = val.find(')', sinPos);
+            const std::string body = val.substr(sinPos + 4, close == std::string::npos ? std::string::npos : close - sinPos - 4);
+            std::istringstream tok(body);
+            std::string offset;
+            std::string amp;
+            std::string hz;
+            tok >> offset >> amp >> hz;
+            if (!offset.empty()) {
+                dc = offset;
+            }
+            if (!amp.empty()) {
+                ac = amp;
+            }
+            if (!hz.empty()) {
+                freq = hz;
+            }
+        } else {
+            std::istringstream tok(val);
+            std::string word;
+            while (tok >> word) {
+                std::string key = word;
+                for (char &ch : key) {
+                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                }
+                std::string next;
+                if ((key == "dc" || key == "ac") && tok >> next) {
+                    if (key == "dc") {
+                        dc = next;
+                    } else {
+                        ac = next;
+                    }
+                }
+            }
+        }
+        out.push_back({ac, "1"});
+        out.push_back({freq, "1"});
+        out.push_back({"0", "0"});
+        out.push_back({"0", "0"});
+        out.push_back({dc, "0"});
+        out.push_back({"0", "0"});
+        return out;
+    }
+    if (type == "Pac") {
+        std::string num = "1";
+        std::string z0 = "50 Ohm";
+        std::istringstream tok(val);
+        std::string word;
+        while (tok >> word) {
+            std::string key = word;
+            for (char &ch : key) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            std::string next;
+            if (key == "portnum" && tok >> next) {
+                num = next;
+            } else if (key == "z0" && tok >> next) {
+                z0 = next;
+            }
+        }
+        out.push_back({num, "1"});
+        out.push_back({z0, "1"});
+        out.push_back({"0 dBm", "0"});
+        out.push_back({"1 GHz", "0"});
         return out;
     }
     if (!val.empty()) {
@@ -587,12 +691,13 @@ std::optional<std::string> formatLibPrimitiveLine(const Instance &inst, double d
         rotate = (rotate + 3) & 3;
     }
 
-    // PDK symbols netlist via QUCS_PRIMITIVE_LIB (.lib). Design hierarchies keep techLibrary.
+    // PDK symbols netlist via the .lib that declares the component. Design hierarchies keep techLibrary.
     std::string libName;
-    const bool pdkCell = compName.rfind("sg13_", 0) == 0;
-    if (!qucsLibrary.empty() && (pdkCell || resolved.techLibrary == "sg13g2_pr")) {
-        libName = qucsLibrary;
-    } else if (!resolved.techLibrary.empty()) {
+    QucsLibComponent qucsLib;
+    const bool haveQucsLib = lookupQucsLibComponent(compName, qucsLib);
+    if (haveQucsLib) {
+        libName = qucsLib.library;
+    } else if (!resolved.techLibrary.empty() && !isAttachedHelperLibrary(resolved.techLibrary)) {
         libName = resolved.techLibrary;
     } else {
         libName = qucsLibrary;
@@ -627,6 +732,15 @@ std::optional<std::string> formatLibPrimitiveLine(const Instance &inst, double d
                 vis = *v;
             }
             oss << ' ' << quote(*val) << ' ' << vis;
+        }
+    } else if (haveQucsLib && !qucsLib.params.empty()) {
+        for (const QucsLibParam &param : qucsLib.params) {
+            const std::string *val = findProperty(inst.properties(), param.name);
+            if (val == nullptr && param.name == "mismatch") {
+                val = findProperty(inst.properties(), "mm_ok");
+            }
+            const std::string text = (val && !val->empty()) ? *val : param.defaultValue;
+            oss << ' ' << quote(text) << " 1";
         }
     } else {
         static const char *kParamOrder[] = {"l", "w", "ng", "m", "nf", "nr", "lab"};
@@ -678,14 +792,16 @@ std::optional<std::string> maybeFormatPrimitiveLine(const Instance &inst, double
 
     const ResolvedPrimitive resolved = resolver.resolveReference(ref);
     if (!resolved.found) {
-        // Xschem PDK devices (sg13_lv_nmos, …) netlist via Qucs .lib even without *.symbol.room index.
+        // PDK cells netlist via the Qucs .lib that declares them, even when the
+        // schematic was converted without a *.symbol.room index.
         const std::string model = pinRetargetModelName(inst);
-        if (!qucsLibrary.empty() && model.rfind("sg13_", 0) == 0) {
+        QucsLibComponent declared;
+        if (lookupQucsLibComponent(model, declared)) {
             ResolvedPrimitive synthetic;
             synthetic.found = true;
             synthetic.cellName = model;
             const std::size_t slash = ref.find('/');
-            synthetic.techLibrary = slash != std::string::npos ? ref.substr(0, slash) : qucsLibrary;
+            synthetic.techLibrary = slash != std::string::npos ? ref.substr(0, slash) : declared.library;
             return formatLibPrimitiveLine(inst, dbuPerEditorUnit, synthetic, qucsLibrary);
         }
         return std::nullopt;
@@ -721,7 +837,8 @@ std::string formatComponentLine(const Instance &inst, double dbuPerEditorUnit, c
                                    : 0;
     int mirror = 0;
     int rotate = 0;
-    if (hasQucsHistoricalSourceRotate(inst.cellName()) || hasQucsHistoricalSourceRotate(type)) {
+    if (hasQucsHistoricalSourceRotate(inst.cellName()) || hasQucsHistoricalSourceRotate(xschemCellStem(inst.cellName()))
+        || hasQucsHistoricalSourceRotate(type)) {
         if (findProperty(inst.properties(), "mirror") && findProperty(inst.properties(), "rotate")) {
             mirror = std::stoi(*findProperty(inst.properties(), "mirror"));
             rotate = std::stoi(*findProperty(inst.properties(), "rotate"));
@@ -799,8 +916,10 @@ std::string formatComponentLine(const Instance &inst, double dbuPerEditorUnit, c
     // their original type (SpicePar, cmomi, S4Q_V, sg13g2_*, …). Other opaque masters → Sub.
     if (type == "code_shown") {
         type = "INCLSCR";
+    } else if (type == "ammeter" || type.rfind("title", 0) == 0 || type.rfind("annotate_", 0) == 0) {
+        return {};
     } else if (!keepImportedQucsComponentType(inst, sourceFormat) && !isNativeQucsComponentType(type)
-               && type != "Lib" && type != "SpiceCode" && type != "ammeter") {
+               && type != "Lib" && type != "SpiceCode") {
         type = "Sub";
     }
 
@@ -878,6 +997,13 @@ std::string qucsWireLabel(const std::string &label)
     if (isGroundNetLabel(label)) {
         return "gnd";
     }
+    // Xschem names unnamed nets #netN. Qucs will not merge two differently
+    // labelled wires, so an ammeter short between #netN and a real name
+    // would leave the circuit open. Leave those nets unnamed and let Qucs
+    // take the neighbouring label.
+    if (!label.empty() && label.front() == '#') {
+        return {};
+    }
     return label;
 }
 
@@ -919,6 +1045,147 @@ std::string wireLabelForSegment(const Block &block, const Point &a, const Point 
     return {};
 }
 
+Point orientLocal(Point local, Orient orient)
+{
+    switch (orient) {
+    case Orient::R90:
+        return {-local.y, local.x};
+    case Orient::R180:
+        return {-local.x, -local.y};
+    case Orient::R270:
+        return {local.y, -local.x};
+    case Orient::MX:
+        return {local.x, -local.y};
+    case Orient::MX90:
+        return {local.y, local.x};
+    case Orient::MY:
+        return {-local.x, local.y};
+    case Orient::MY90:
+        return {-local.y, -local.x};
+    case Orient::R0:
+    default:
+        return local;
+    }
+}
+
+std::vector<Point> symbolPinCentersDbu(const std::string &roomPath)
+{
+    std::vector<Point> pins;
+    Database db;
+    const RoomJsonIo::Result loaded = RoomJsonIo::loadRoomOrJson(roomPath, db);
+    if (!loaded.ok || db.lib().cells().empty()) {
+        return pins;
+    }
+    const Cell &cell = db.lib().cells().front();
+    const CellContent *content = cell.findContent(ViewType::Symbol);
+    if (content == nullptr) {
+        return pins;
+    }
+    for (const Shape &shape : content->block().shapes()) {
+        if (shape.type() != Shape::Type::Rect || shape.rect() == nullptr) {
+            continue;
+        }
+        const std::uint32_t layerId = shape.rect()->layerId;
+        LayerPurpose purpose = LayerPurpose::Drawing;
+        if (layerId < content->layers().size()) {
+            purpose = content->layers()[layerId].purpose;
+        }
+        if (purpose != LayerPurpose::Pin) {
+            continue;
+        }
+        const Box &box = shape.rect()->box;
+        pins.push_back({(box.llx + box.urx) / 2, (box.lly + box.ury) / 2});
+    }
+    return pins;
+}
+
+std::vector<Point> instancePinPoints(const Block &block, double dbuPerEditorUnit)
+{
+    std::vector<Point> points;
+    PrimitiveResolver resolver;
+    resolver.loadFromEnvironment();
+    for (const Instance &inst : block.instances()) {
+        std::string ref = inst.cellName();
+        if (const std::string *coreRef = findProperty(inst.properties(), "core.primitive")) {
+            ref = *coreRef;
+        }
+        const ResolvedPrimitive resolved = resolver.resolveReference(ref);
+        std::vector<Point> locals;
+        if (resolved.found) {
+            locals = symbolPinCentersDbu(resolved.roomPath);
+        }
+        const std::string model = pinRetargetModelName(inst);
+        QucsLibComponent lib;
+        if (findProperty(inst.properties(), "body") != nullptr && lookupQucsLibComponent(model, lib)) {
+            for (const QucsLibPort &port : lib.ports) {
+                if (port.name == "bn") {
+                    locals.push_back({editorUnitsToDbu(port.x, dbuPerEditorUnit > 0.0 ? dbuPerEditorUnit : 1.0),
+                                      editorUnitsToDbu(port.y, dbuPerEditorUnit > 0.0 ? dbuPerEditorUnit : 1.0)});
+                }
+            }
+        }
+        for (const Point &local : locals) {
+            const Point rotated = orientLocal(local, inst.transform().orient);
+            points.push_back({inst.transform().x + rotated.x, inst.transform().y + rotated.y});
+        }
+    }
+    return points;
+}
+
+bool pointOnOpenSegment(const Point &p, const Point &a, const Point &b, std::int64_t tol)
+{
+    if (a.x == b.x) {
+        if (std::llabs(p.x - a.x) > tol) {
+            return false;
+        }
+        const std::int64_t lo = std::min(a.y, b.y);
+        const std::int64_t hi = std::max(a.y, b.y);
+        return p.y > lo + tol && p.y < hi - tol;
+    }
+    if (a.y == b.y) {
+        if (std::llabs(p.y - a.y) > tol) {
+            return false;
+        }
+        const std::int64_t lo = std::min(a.x, b.x);
+        const std::int64_t hi = std::max(a.x, b.x);
+        return p.x > lo + tol && p.x < hi - tol;
+    }
+    return false;
+}
+
+void splitPolylineAtPins(std::vector<Point> &pts, const std::vector<Point> &pins, std::int64_t tol)
+{
+    if (pts.size() < 2 || pins.empty()) {
+        return;
+    }
+    std::vector<Point> out;
+    out.push_back(pts.front());
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+        const Point a = pts[i - 1];
+        const Point b = pts[i];
+        std::vector<Point> hits;
+        for (const Point &pin : pins) {
+            if (pointOnOpenSegment(pin, a, b, tol)) {
+                hits.push_back(pin);
+            }
+        }
+        std::sort(hits.begin(), hits.end(), [&](const Point &lhs, const Point &rhs) {
+            const std::int64_t dl = std::llabs(lhs.x - a.x) + std::llabs(lhs.y - a.y);
+            const std::int64_t dr = std::llabs(rhs.x - a.x) + std::llabs(rhs.y - a.y);
+            return dl < dr;
+        });
+        for (const Point &hit : hits) {
+            if (out.back().x != hit.x || out.back().y != hit.y) {
+                out.push_back(hit);
+            }
+        }
+        if (out.back().x != b.x || out.back().y != b.y) {
+            out.push_back(b);
+        }
+    }
+    pts.swap(out);
+}
+
 std::vector<std::string> formatWiresFromBlock(const Block &block, const std::vector<LayerSpec> &layers,
                                               double dbuPerEditorUnit,
                                               const std::vector<std::pair<Point, Point>> &pinRetargets)
@@ -948,6 +1215,12 @@ std::vector<std::string> formatWiresFromBlock(const Block &block, const std::vec
     if (!pinRetargets.empty() && !polylines.empty()) {
         retargetWirePolylinesQucsToCore(polylines, pinRetargets, dbuPerEditorUnit);
     }
+    const std::vector<Point> pinPoints = instancePinPoints(block, dbuPerEditorUnit);
+    const std::int64_t pinTol =
+        std::max<std::int64_t>(1, static_cast<std::int64_t>(std::llround(2.0 * (dbuPerEditorUnit > 0.0 ? dbuPerEditorUnit : 1.0))));
+    for (auto &pts : polylines) {
+        splitPolylineAtPins(pts, pinPoints, pinTol);
+    }
 
     std::vector<std::string> lines;
     for (std::size_t i = 0; i < polylines.size(); ++i) {
@@ -961,7 +1234,10 @@ std::vector<std::string> formatWiresFromBlock(const Block &block, const std::vec
         const std::int64_t labelY = findProperty(props, "labelY") ? std::stoll(*findProperty(props, "labelY")) : 0;
         const std::int64_t dist = findProperty(props, "dist") ? std::stoll(*findProperty(props, "dist")) : 0;
         const std::string nodeSet = findProperty(props, "nodeSet") ? *findProperty(props, "nodeSet") : "";
-        appendWireSegment(lines, pts[0], pts[1], label, labelX, labelY, dist, dbuPerEditorUnit, nodeSet);
+        for (std::size_t p = 1; p < pts.size(); ++p) {
+            appendWireSegment(lines, pts[p - 1], pts[p], p == 1 ? label : "", labelX, labelY, dist, dbuPerEditorUnit,
+                              nodeSet);
+        }
     }
     if (!lines.empty()) {
         return lines;
@@ -1208,20 +1484,41 @@ void appendPolygonLines(std::vector<std::string> &lines, const Shape::PolygonDat
     }
 }
 
-std::vector<std::string> symbolLinesFromBlock(const CellContent &content, double dbuPerEditorUnit)
+int electricalPinNumber(const std::vector<Property> &props, int fallback)
+{
+    if (const std::string *number = findProperty(props, "pinnumber"); number && !number->empty()) {
+        return std::atoi(number->c_str());
+    }
+    if (const std::string *number = findProperty(props, "sim_pinnumber"); number && !number->empty()) {
+        return std::atoi(number->c_str());
+    }
+    return fallback;
+}
+
+std::vector<std::string> symbolLinesFromBlock(const CellContent &content, double dbuPerEditorUnit,
+                                              const std::string &cellName)
 {
     std::vector<std::string> lines;
     const Block &block = content.block();
     int portSymCount = 0;
     int nextPinNumber = 1;
 
+    struct PinEmit {
+        std::int64_t cx = 0;
+        std::int64_t cy = 0;
+        int number = 0;
+        std::vector<Property> props;
+    };
+    std::vector<PinEmit> pins;
+
     auto emitPort = [&](std::int64_t cx, std::int64_t cy, std::vector<Property> props) {
-        // Qucs analyseLine sizes Ports by pin number; missing pinnumber → all pins collapse to #1.
-        if (!findProperty(props, "pinnumber")) {
-            props.push_back({"pinnumber", std::to_string(nextPinNumber)});
-        }
+        PinEmit pin;
+        pin.cx = cx;
+        pin.cy = cy;
+        pin.number = electricalPinNumber(props, nextPinNumber);
+        pin.props = std::move(props);
+        pins.push_back(std::move(pin));
         ++nextPinNumber;
-        appendQucsPort(lines, cx, cy, props);
         ++portSymCount;
     };
 
@@ -1304,6 +1601,71 @@ std::vector<std::string> symbolLinesFromBlock(const CellContent &content, double
                 emitPort(toQucsCoord(term.position().x, dbuPerEditorUnit),
                          toQucsCoord(term.position().y, dbuPerEditorUnit), {Property{"lab", net.name()}});
             }
+        }
+    }
+
+    bool numbered = !pins.empty();
+    for (const PinEmit &pin : pins) {
+        if (findProperty(pin.props, "pinnumber") == nullptr && findProperty(pin.props, "sim_pinnumber") == nullptr) {
+            numbered = false;
+        }
+    }
+    if (!numbered) {
+        if (const std::string *source = findProperty(content.properties(), "editor.sourcePath")) {
+            const auto slash = source->find_last_of("/\\");
+            const std::string folder = slash == std::string::npos ? std::string(".") : source->substr(0, slash);
+            room::xschem::XschemSymbols symbols({}, folder);
+            if (const room::xschem::XschemSymbol *sym = symbols.find(*source, false)) {
+                for (PinEmit &pin : pins) {
+                    const std::string name = pinNameFromProperties(pin.props);
+                    for (std::size_t i = 0; i < sym->pins.size(); ++i) {
+                        if (sym->pins[i].name == name) {
+                            pin.number = static_cast<int>(i + 1);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::stable_sort(pins.begin(), pins.end(), [](const PinEmit &a, const PinEmit &b) { return a.number < b.number; });
+    bool haveBulk = false;
+    int maxNumber = 0;
+    for (const PinEmit &pin : pins) {
+        std::vector<Property> props = pin.props;
+        if (const std::string *number = findProperty(props, "pinnumber"); number == nullptr) {
+            props.push_back({"pinnumber", std::to_string(pin.number)});
+        }
+        const std::string pinName = pinNameFromProperties(props);
+        if (pinName == "bn" || pinName == "S") {
+            haveBulk = true;
+        }
+        maxNumber = std::max(maxNumber, pin.number);
+        appendQucsPort(lines, pin.cx, pin.cy, props);
+    }
+
+    QucsLibComponent qucsLib;
+    if (!cellName.empty() && lookupQucsLibComponent(cellName, qucsLib)) {
+        // Xschem resistors expose the bulk as property body, not as a pin. The Qucs
+        // .lib subcircuit still needs that port, placed where the .lib symbol has it.
+        if (!haveBulk) {
+            for (const QucsLibPort &port : qucsLib.ports) {
+                if (port.name == "bn" && port.number > maxNumber) {
+                    std::vector<Property> props = {Property{"name", "bn"}, Property{"pinnumber", std::to_string(port.number)}};
+                    appendQucsPort(lines, port.x, port.y, props);
+                    break;
+                }
+            }
+        }
+        if (!qucsLib.idLine.empty()) {
+            std::string id = qucsLib.idLine;
+            if (id.front() != '<') {
+                id.insert(id.begin(), '<');
+            }
+            if (id.back() != '>') {
+                id.push_back('>');
+            }
+            lines.push_back(id);
         }
     }
 
@@ -1449,7 +1811,19 @@ void QucsExporter::exportCell(const Database &db, const std::string &cellName, s
                 if (isLauncherInstance(inst)) {
                     continue;
                 }
-                lines.push_back(formatComponentLine(inst, dbuPerEditorUnit, &resolver, effectiveQucsLib, sourceFormat));
+                const std::string stem = xschemCellStem(inst.cellName());
+                if (stem.rfind("title", 0) == 0 || stem.rfind("annotate_", 0) == 0 || stem == "ammeter"
+                    || stem == "noconn" || stem == "sub") {
+                    continue;
+                }
+                if (const std::string *type = findProperty(inst.properties(), "type"); type && *type == "label") {
+                    continue;
+                }
+                const std::string line =
+                    formatComponentLine(inst, dbuPerEditorUnit, &resolver, effectiveQucsLib, sourceFormat);
+                if (!line.empty()) {
+                    lines.push_back(line);
+                }
             }
             writeSection(out, "Components", lines);
             continue;
@@ -1554,7 +1928,7 @@ std::vector<std::string> QucsExporter::symbolLinesForCell(const Database &db, co
     const double dbuPerEditorUnit = effectiveDbuPerEditorUnit(*content);
     auto symbolLines = collectProperties(content->properties(), "section.Symbol");
     if (symbolLines.empty()) {
-        symbolLines = symbolLinesFromBlock(*content, dbuPerEditorUnit);
+        symbolLines = symbolLinesFromBlock(*content, dbuPerEditorUnit, cellName);
     }
     if (symbolLines.empty()) {
         m_errors.push_back("Symbol view has no geometry to export");
@@ -1647,7 +2021,64 @@ std::vector<std::string> QucsExporter::exportBlockWiresAsLines(const Block &bloc
             appendXschemToQucsPinRetargets(inst, dbuPerEditorUnit, pinRetargets);
         }
     }
-    return formatWiresFromBlock(block, layers, dbuPerEditorUnit, pinRetargets);
+    std::vector<std::string> lines = formatWiresFromBlock(block, layers, dbuPerEditorUnit, pinRetargets);
+    if (sourceFormat == "qucs" || sourceFormat == "qucs_s") {
+        return lines;
+    }
+    PrimitiveResolver resolver;
+    resolver.loadFromEnvironment();
+    for (const Instance &inst : block.instances()) {
+        const std::string stem = xschemCellStem(inst.cellName());
+        if (stem == "ammeter") {
+            std::string ref = inst.cellName();
+            if (const std::string *coreRef = findProperty(inst.properties(), "core.primitive")) {
+                ref = *coreRef;
+            }
+            const ResolvedPrimitive resolved = resolver.resolveReference(ref);
+            if (!resolved.found) {
+                continue;
+            }
+            const std::vector<Point> locals = symbolPinCentersDbu(resolved.roomPath);
+            if (locals.size() < 2) {
+                continue;
+            }
+            Point a = orientLocal(locals[0], inst.transform().orient);
+            Point b = orientLocal(locals[1], inst.transform().orient);
+            a.x += inst.transform().x;
+            a.y += inst.transform().y;
+            b.x += inst.transform().x;
+            b.y += inst.transform().y;
+            appendWireSegment(lines, a, b, "", 0, 0, 0, dbuPerEditorUnit);
+            continue;
+        }
+        const std::string *body = findProperty(inst.properties(), "body");
+        if (body == nullptr || body->empty()) {
+            continue;
+        }
+        QucsLibComponent lib;
+        if (!lookupQucsLibComponent(pinRetargetModelName(inst), lib)) {
+            continue;
+        }
+        for (const QucsLibPort &port : lib.ports) {
+            if (port.name != "bn") {
+                continue;
+            }
+            const double scale = dbuPerEditorUnit > 0.0 ? dbuPerEditorUnit : 1.0;
+            Point local{editorUnitsToDbu(port.x, scale), editorUnitsToDbu(port.y, scale)};
+            Point world = orientLocal(local, inst.transform().orient);
+            world.x += inst.transform().x;
+            world.y += inst.transform().y;
+            Point stub = world;
+            stub.x -= editorUnitsToDbu(10.0, scale);
+            std::string net = *body;
+            if (net == "sub!" || net == "0" || net == "GND" || net == "gnd") {
+                net = "gnd";
+            }
+            appendWireSegment(lines, world, stub, net, 0, 0, 0, dbuPerEditorUnit);
+            break;
+        }
+    }
+    return lines;
 }
 
 } // namespace room
