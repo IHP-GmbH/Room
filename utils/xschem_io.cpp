@@ -2856,6 +2856,15 @@ bool isGraphShape(const Shape &shape)
     return isLayer2Box(shape) && isGraphBox(2, *findProperty(shape.properties(), "xschem.native.attributes"));
 }
 
+bool isLayer5Box(const Shape &shape)
+{
+    if (shape.type() != Shape::Type::Rect || shape.rect() == nullptr) {
+        return false;
+    }
+    const std::string *layer = findProperty(shape.properties(), "pinWidth");
+    return layer != nullptr && *layer == "5";
+}
+
 bool isElectricalSymbolPin(const Shape &shape)
 {
     if (shape.type() != Shape::Type::Rect || shape.rect() == nullptr) {
@@ -2882,7 +2891,7 @@ bool isValidGraphRecord(const std::string &record)
 
 namespace {
 
-// Sorts shapes by a stored position (kPropWireIndex, kPropBoxIndex); shapes without one keep their
+// Sorts shapes by a stored position (kPropWireIndex, kPropBoxIndex, kPropPinIndex); shapes without one keep their
 // order after the others. Throws on a position that is not a whole number.
 void sortByPosition(std::vector<const Shape *> &shapes, const char *property)
 {
@@ -2902,7 +2911,8 @@ void sortByPosition(std::vector<const Shape *> &shapes, const char *property)
 }
 
 // Shapes in the order Xschem holds them: layer 2 boxes by their position (kPropBoxIndex), those
-// without one (saved by an earlier native editor) after them; other shapes as stored.
+// without one (saved by an earlier native editor) after them; layer 5 boxes (pins) by kPropPinIndex or,
+// in files saved before it existed, by editor.pinnumber; other shapes as stored.
 std::vector<const Shape *> xschemOrder(const Block &block)
 {
     std::vector<const Shape *> shapes;
@@ -2918,6 +2928,21 @@ std::vector<const Shape *> xschemOrder(const Block &block)
     sortByPosition(boxes, kPropBoxIndex);
     for (std::size_t k = 0; k < slots.size(); ++k) {
         shapes[slots[k]] = boxes[k];
+    }
+
+    std::vector<const Shape *> pins;
+    std::vector<std::size_t> pinSlots;
+    bool indexed = false;
+    for (std::size_t k = 0; k < shapes.size(); ++k) {
+        if (isLayer5Box(*shapes[k])) {
+            pinSlots.push_back(k);
+            pins.push_back(shapes[k]);
+            indexed = indexed || findProperty(shapes[k]->properties(), kPropPinIndex) != nullptr;
+        }
+    }
+    sortByPosition(pins, indexed ? kPropPinIndex : "editor.pinnumber");
+    for (std::size_t k = 0; k < pinSlots.size(); ++k) {
+        shapes[pinSlots[k]] = pins[k];
     }
     return shapes;
 }

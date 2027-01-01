@@ -134,6 +134,8 @@ bool isGraphBox(int layer, const std::string &attributes);
 // Whether a shape is a box of Xschem's layer 2 (graphs, images, frames) with native fields: the
 // boxes that keep their position (kPropBoxIndex).
 bool isLayer2Box(const Shape &shape);
+// Whether a shape is a box of Xschem's layer 5 (pins).
+bool isLayer5Box(const Shape &shape);
 // Whether a shape is a graph box (a layer 2 box that isGraphBox accepts).
 bool isGraphShape(const Shape &shape);
 // A symbol pin is a named box on Xschem layer 5. Layer-4 rectangles and unnamed

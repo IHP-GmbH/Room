@@ -23,6 +23,9 @@ constexpr const char *kPropWireIndex = "editor.xschem.wireIndex";
 /*! Boxes of Xschem's layer 2 (graphs, images): position among the source file's layer 2 boxes, so
  *  exports keep their order (Xschem addresses graphs by it, e.g. `getprop rect 2 0`). */
 constexpr const char *kPropBoxIndex = "editor.xschem.boxIndex";
+/*! Boxes of Xschem's layer 5 (pins): position among the source file's layer 5 boxes, so exports keep
+ *  their order (Xschem's @pinlist follows it, unless every pin has a sim_pinnumber). */
+constexpr const char *kPropPinIndex = "editor.xschem.pinIndex";
 /*! Views read with Xschem's symbols: instances keep Xschem's symbol references and exactly their
  *  attributes, and the exporter writes them back as stored (no Qucs mapping). */
 constexpr const char *kPropXschemSymbols = "editor.xschem.symbols";

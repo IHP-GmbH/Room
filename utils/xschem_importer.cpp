@@ -175,6 +175,14 @@ Database XschemImporter::importTextInto(Database db, const std::vector<std::stri
             shape.properties().push_back({xschem::kPropBoxIndex, std::to_string(boxIndex++)});
         }
     }
+    // The order of the layer 5 boxes is the pin order of a symbol, so the exporter writes them back in
+    // source order too.
+    std::size_t pinIndex = 0;
+    for (Shape &shape : content.block().shapes()) {
+        if (xschem::isLayer5Box(shape)) {
+            shape.properties().push_back({xschem::kPropPinIndex, std::to_string(pinIndex++)});
+        }
+    }
     // Wire order decides the netlister's #netN numbers, so the exporter writes wires back in source order.
     if (readSymbols) {
         std::size_t wireIndex = 0;
