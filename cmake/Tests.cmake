@@ -304,6 +304,11 @@ if(ROOM_BUILD_TESTS)
     add_test(NAME xschem_graph_qucs COMMAND xschem_graph_qucs "${_ctest_out}/xschem_graph_qucs")
     set_tests_properties(xschem_graph_qucs PROPERTIES LABELS "room;xschem;qucs" TIMEOUT 30)
 
+    add_executable(xschem_qucs_placement tests/xschem_qucs_placement.cpp)
+    target_link_libraries(xschem_qucs_placement PRIVATE room_utils)
+    add_test(NAME xschem_qucs_placement COMMAND xschem_qucs_placement)
+    set_tests_properties(xschem_qucs_placement PROPERTIES LABELS "room;xschem;qucs" TIMEOUT 30)
+
     add_executable(xschem_locale tests/xschem_locale.cpp)
     target_link_libraries(xschem_locale PRIVATE room_utils)
     add_test(NAME xschem_locale COMMAND xschem_locale "${_xschem_library}")

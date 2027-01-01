@@ -181,6 +181,12 @@ bool isQucsCurrentSource(const std::string &type)
         || type == "Ifile" || type == "Ipwl" || type == "Iarith" || type == "isource";
 }
 
+// Xschem draws capa, ind and diode with the pins above each other, Qucs with the pins side by side.
+bool isVerticalXschemTwoPin(const std::string &stem)
+{
+    return stem == "capa" || stem == "capa-2" || stem == "ind" || stem == "diode";
+}
+
 int orientToQucsRotate(Orient orient)
 {
     int mirror = 0;
@@ -300,11 +306,14 @@ std::string qucsComponentType(const std::string &cellName)
     if (type == "res") {
         return "R";
     }
-    if (type == "capa") {
+    if (type == "capa" || type == "capa-2") {
         return "C";
     }
     if (type == "ind") {
         return "L";
+    }
+    if (type == "diode") {
+        return "DIODE_SPICE";
     }
     if (type == "lab_pin") {
         return "Port";
@@ -373,7 +382,7 @@ bool isNativeQucsComponentType(const std::string &type)
         || type == "SpiceIC" || type == "SpiceNodeset" || type == "SpiceFunc" || type == "SpiceInclude"
         || type == "SpiceModel" || type == ".CUSTOMSIM" || type == ".XYCESCR" || type == ".NOISE"
         || type == ".DISTO" || type == ".FOURIER" || type == ".PZ" || type == ".SENS" || type == ".MC"
-        || type == "S4Q_V" || type == "S4Q_I" || type == "S4Q_S" || type == "S4Q_W";
+        || type == "S4Q_V" || type == "S4Q_I" || type == "S4Q_S" || type == "S4Q_W" || type == "DIODE_SPICE";
 }
 
 bool keepImportedQucsComponentType(const Instance &inst, const std::string &sourceFormat)
@@ -581,6 +590,17 @@ std::vector<std::pair<std::string, std::string>> synthesizeQucsParams(const std:
 
     if (type == "Vdc" || type == "Idc" || type == "R" || type == "C" || type == "L") {
         out.push_back({val.empty() ? "1" : val, "1"});
+        return out;
+    }
+    if (type == "DIODE_SPICE") {
+        // Everything after the nodes, as in the format of Xschem's diode.sym.
+        const std::string *model = findProperty(props, "model");
+        const std::string *area = findProperty(props, "area");
+        std::string spec = model ? *model : std::string{};
+        if (area != nullptr && !area->empty()) {
+            spec += " area=" + *area;
+        }
+        out.push_back({std::move(spec), "1"});
         return out;
     }
     if (type == "Vpulse" || type == "Ipulse") {
@@ -909,11 +929,16 @@ std::string formatComponentLine(const Instance &inst, double dbuPerEditorUnit, c
             || hasQucsHistoricalSourceRotate(type);
         if (historical) {
             // Source placement already added the constructor +1. Swap the Xschem quarter first.
+            // Qucs turns the constructor quarter around when it mirrors, so it counts -1 there.
             int base = (rotate + 3) & 3;
             base = qucsRotateFromXschemOrient(base);
-            rotate = (base + 1) & 3;
+            rotate = (base + (mirror != 0 ? 3 : 1)) & 3;
         } else {
             rotate = qucsRotateFromXschemOrient(rotate);
+            if (isVerticalXschemTwoPin(xschemCellStem(inst.cellName()))) {
+                // The first Xschem pin (top) is the first Qucs pin (left).
+                rotate = (rotate + (mirror != 0 ? 1 : 3)) & 3;
+            }
         }
         // Qucs Idc/Iac take the plus node from the port opposite the Xschem "p" pin.
         if (isQucsCurrentSource(type) || isQucsCurrentSource(xschemCellStem(inst.cellName()))) {
